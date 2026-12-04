@@ -4,6 +4,7 @@ use crate::component::{Component, ComponentContext, RenderContext, ShouldRender}
 use crate::node::UiNode;
 use crate::props::Props;
 
+use ratatui::layout::Rect;
 use std::any::{Any, TypeId};
 use std::fmt;
 
@@ -61,6 +62,9 @@ pub trait ErasedComponent: fmt::Debug {
 
     /// Lifecycle hook: component lost keyboard focus.
     fn on_blur(&mut self, ctx: &mut ComponentContext<()>);
+
+    /// Lifecycle hook: component's allocated layout [`Rect`] changed.
+    fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>);
 
     /// Downcasts a reference to the inner concrete component if types match.
     fn as_any(&self) -> &dyn Any;
@@ -176,6 +180,12 @@ impl<C: Component> ErasedComponent for ComponentInstance<C> {
     fn on_blur(&mut self, ctx: &mut ComponentContext<()>) {
         let mut typed_ctx = ctx.rebind::<C>();
         self.component.on_blur(&mut typed_ctx);
+    }
+
+    #[inline]
+    fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>) {
+        let mut typed_ctx = ctx.rebind::<C>();
+        self.component.on_resize(old_rect, new_rect, &mut typed_ctx);
     }
 
     #[inline]

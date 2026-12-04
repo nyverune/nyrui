@@ -6,7 +6,10 @@
 use crate::id::{Key, NodeKey};
 use crate::layout::alignment::Alignment;
 use crate::layout::constraints::SizeConstraints;
+use crate::layout::grid::{Grid, GridLayout};
 use crate::layout::padding::Padding;
+use crate::layout::scroll_area::{ScrollAreaProps, ScrollAreaState};
+use crate::layout::split_pane::{SplitPaneProps, SplitPaneState};
 use crate::node::{Children, ComponentDescriptor, UiNode};
 
 use ratatui::layout::{Constraint, Direction, Flex, Spacing};
@@ -63,18 +66,24 @@ pub struct ContainerLayout {
 }
 
 /// Runtime layout behavior attached to a mounted [`InstanceNode`](crate::runtime::InstanceNode).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LayoutKind {
     /// Horizontal linear layout ([`Direction::Horizontal`]).
     Row(AxisLayout),
     /// Vertical linear layout ([`Direction::Vertical`]).
     Column(AxisLayout),
+    /// Two-dimensional row/column track grid layout.
+    Grid(GridLayout),
     /// Overlapping z-order stack assigning the same [`Rect`](ratatui::layout::Rect) to all children.
     Stack(StackLayout),
     /// Bounded container applying size constraints, alignment, and inner padding.
     Container(ContainerLayout),
     /// Empty leaf spacer occupying its allocated [`Rect`](ratatui::layout::Rect).
     Spacer,
+    /// Stateful two-pane resizable split container backed by [`SplitPaneState`].
+    SplitPane(SplitPaneProps),
+    /// Stateful scrollable viewport with clipping backed by [`ScrollAreaState`].
+    ScrollArea(ScrollAreaProps),
 }
 
 impl LayoutKind {
@@ -85,9 +94,12 @@ impl LayoutKind {
         match self {
             LayoutKind::Row(_) => TypeId::of::<Row>(),
             LayoutKind::Column(_) => TypeId::of::<Column>(),
+            LayoutKind::Grid(_) => TypeId::of::<Grid>(),
             LayoutKind::Stack(_) => TypeId::of::<Stack>(),
             LayoutKind::Container(_) => TypeId::of::<Container>(),
             LayoutKind::Spacer => TypeId::of::<Spacer>(),
+            LayoutKind::SplitPane(_) => TypeId::of::<SplitPaneState>(),
+            LayoutKind::ScrollArea(_) => TypeId::of::<ScrollAreaState>(),
         }
     }
 
@@ -98,9 +110,12 @@ impl LayoutKind {
         match self {
             LayoutKind::Row(_) => type_name::<Row>(),
             LayoutKind::Column(_) => type_name::<Column>(),
+            LayoutKind::Grid(_) => type_name::<Grid>(),
             LayoutKind::Stack(_) => type_name::<Stack>(),
             LayoutKind::Container(_) => type_name::<Container>(),
             LayoutKind::Spacer => type_name::<Spacer>(),
+            LayoutKind::SplitPane(_) => type_name::<SplitPaneState>(),
+            LayoutKind::ScrollArea(_) => type_name::<ScrollAreaState>(),
         }
     }
 
@@ -111,7 +126,12 @@ impl LayoutKind {
         match self {
             LayoutKind::Row(_) => Some(Direction::Horizontal),
             LayoutKind::Column(_) => Some(Direction::Vertical),
-            LayoutKind::Stack(_) | LayoutKind::Container(_) | LayoutKind::Spacer => None,
+            LayoutKind::Grid(_)
+            | LayoutKind::Stack(_)
+            | LayoutKind::Container(_)
+            | LayoutKind::Spacer
+            | LayoutKind::SplitPane(_)
+            | LayoutKind::ScrollArea(_) => None,
         }
     }
 }

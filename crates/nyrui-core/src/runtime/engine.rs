@@ -10,7 +10,7 @@ use super::reconcile::mount_node;
 use super::scheduler::Scheduler;
 use super::task::TaskTracker;
 use crate::id::NodeId;
-use crate::layout::{LayoutResult, Rect, compute_layout};
+use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
 use crate::node::component::ComponentDescriptor;
 use crate::reactivity::{ReactiveContext, ReactiveGraph};
 
@@ -110,9 +110,17 @@ impl Runtime {
 
     /// Executes the Phase 4 top-down Layout Pass (**RFC-0001 §4.2 & §10.1**) for the subtree
     /// rooted at `root` within `viewport`, caching every mounted node's [`Rect`] in
-    /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect).
+    /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect) and invoking
+    /// [`Component::on_resize`](crate::component::Component::on_resize) for resized components.
+    ///
+    /// Any component that calls `ctx.invalidate()` inside its `on_resize` hook is automatically
+    /// enqueued into the dirty scheduler.
     pub fn layout(&mut self, root: NodeId, viewport: Rect) -> LayoutResult {
-        compute_layout(&mut self.arena, root, viewport)
+        let result = compute_layout_with_dirty(&mut self.arena, root, viewport, &self.dirty_cell);
+        for &id in &result.invalidated_nodes {
+            self.scheduler.enqueue(&self.arena, id);
+        }
+        result
     }
 
     /// Returns the cached layout [`Rect`] for `id`, if currently mounted.

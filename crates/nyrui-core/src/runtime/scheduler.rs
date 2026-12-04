@@ -230,8 +230,20 @@ impl Scheduler {
             }
 
             // 3. Clear DIRTY flag on current node
-            if let Some(node) = arena.get_mut(id) {
-                node.flags.remove(NodeFlags::DIRTY);
+            let is_layout_container = match arena.get_mut(id) {
+                Some(node) => {
+                    node.flags.remove(NodeFlags::DIRTY);
+                    node.layout.is_some()
+                }
+                None => continue,
+            };
+
+            // Stateful layout containers (e.g. SplitPane, ScrollArea) own parent-provided
+            // inline children, so state mutations invalidate layout without replacing children.
+            if is_layout_container {
+                rendered_count += 1;
+                self.enqueue_dirty_nodes(arena, graph);
+                continue;
             }
 
             // 4. Render node
