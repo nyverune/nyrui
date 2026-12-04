@@ -3,9 +3,12 @@
 use crate::component::Component;
 use crate::component::context::ComponentContext;
 use crate::id::NodeKey;
+use crate::layout::{LayoutKind, LayoutNode};
+use crate::node::UiNode;
 use crate::props::Props;
 use crate::runtime::erased::{ComponentInstance, ErasedComponent};
 
+use ratatui::layout::Constraint;
 use std::any::{Any, TypeId, type_name};
 use std::fmt;
 
@@ -16,7 +19,7 @@ pub type ComponentFactory =
 /// A type-erased declarative description of a component awaiting mounting or reconciliation.
 ///
 /// Contains the component's [`TypeId`], its user-assigned or positional [`NodeKey`],
-/// its boxed [`Props`], and an optional component factory closure.
+/// its boxed [`Props`], an optional component factory closure, and optional layout metadata.
 pub struct ComponentDescriptor {
     /// The unique [`TypeId`] of the component.
     pub type_id: TypeId,
@@ -28,6 +31,12 @@ pub struct ComponentDescriptor {
     pub props: Box<dyn Any>,
     /// Factory closure to instantiate the component if newly mounted.
     pub factory: Option<ComponentFactory>,
+    /// Optional layout constraint applied when this node is a child of a `Row` or `Column`.
+    pub constraint: Option<Constraint>,
+    /// Optional built-in layout primitive specification (`Row`, `Column`, `Stack`, `Container`, `Spacer`).
+    pub layout: Option<LayoutKind>,
+    /// Inline declarative children for layout primitives (bypassing `Component::render`).
+    pub inline_children: Option<Vec<UiNode>>,
 }
 
 impl ComponentDescriptor {
@@ -45,6 +54,9 @@ impl ComponentDescriptor {
             key,
             props: Box::new(props),
             factory: None,
+            constraint: None,
+            layout: None,
+            inline_children: None,
         }
     }
 
@@ -68,6 +80,25 @@ impl ComponentDescriptor {
                 let comp = C::create(&p, &mut typed_ctx);
                 Box::new(ComponentInstance::new(comp, *p))
             })),
+            constraint: None,
+            layout: None,
+            inline_children: None,
+        }
+    }
+
+    /// Creates a [`ComponentDescriptor`] backed by a declarative [`LayoutNode`].
+    #[inline]
+    #[must_use]
+    pub fn from_layout(node: LayoutNode) -> Self {
+        Self {
+            type_id: node.kind.type_id(),
+            type_name: node.kind.type_name(),
+            key: node.key,
+            props: Box::new(()),
+            factory: None,
+            constraint: node.constraint,
+            layout: Some(node.kind),
+            inline_children: Some(node.children.into_vec()),
         }
     }
 
@@ -76,6 +107,14 @@ impl ComponentDescriptor {
     #[must_use]
     pub fn with_factory(mut self, factory: ComponentFactory) -> Self {
         self.factory = Some(factory);
+        self
+    }
+
+    /// Attaches a layout [`Constraint`] to this descriptor.
+    #[inline]
+    #[must_use]
+    pub fn with_constraint(mut self, constraint: Constraint) -> Self {
+        self.constraint = Some(constraint);
         self
     }
 
@@ -93,7 +132,13 @@ impl fmt::Debug for ComponentDescriptor {
             .field("type_name", &self.type_name)
             .field("type_id", &self.type_id)
             .field("key", &self.key)
+            .field("constraint", &self.constraint)
+            .field("layout", &self.layout)
             .field("has_factory", &self.factory.is_some())
+            .field(
+                "inline_children_len",
+                &self.inline_children.as_ref().map(Vec::len),
+            )
             .finish_non_exhaustive()
     }
 }

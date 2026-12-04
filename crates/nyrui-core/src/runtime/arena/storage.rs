@@ -183,6 +183,13 @@ impl Arena {
         }
     }
 
+    /// Returns the cached layout [`ratatui::layout::Rect`] for `id`, if currently mounted.
+    #[inline]
+    #[must_use]
+    pub fn rect(&self, id: NodeId) -> Option<ratatui::layout::Rect> {
+        self.get(id).map(|node| node.rect)
+    }
+
     /// Attaches a typed context value to the node with the matching [`NodeId`].
     pub fn provide_context<T: Clone + 'static>(&self, id: NodeId, value: T) {
         if let Some(node) = self.get(id) {

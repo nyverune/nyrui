@@ -2,9 +2,12 @@
 
 use crate::component::Component;
 use crate::id::{Key, NodeKey};
+use crate::layout::LayoutNode;
 use crate::node::component::ComponentDescriptor;
 use crate::node::text::TextNode;
 use crate::props::{Props, SharedStr};
+
+use ratatui::layout::Constraint;
 
 /// Declarative representation of an unmounted UI node.
 ///
@@ -16,6 +19,8 @@ pub enum UiNode {
     Component(ComponentDescriptor),
     /// A leaf text element.
     Text(TextNode),
+    /// A declarative layout primitive (`Row`, `Column`, `Stack`, `Container`, `Spacer`).
+    Layout(Box<LayoutNode>),
     /// A grouping of sibling nodes without an intermediate layout wrapper.
     Fragment(Vec<UiNode>),
     /// An empty node producing no visual output (useful for optional branches).
@@ -54,6 +59,13 @@ impl UiNode {
         UiNode::Text(TextNode::new(content))
     }
 
+    /// Creates a layout node from any layout primitive builder.
+    #[inline]
+    #[must_use]
+    pub fn layout(node: impl Into<LayoutNode>) -> Self {
+        UiNode::Layout(Box::new(node.into()))
+    }
+
     /// Creates a fragment grouping multiple sibling nodes.
     #[inline]
     #[must_use]
@@ -75,6 +87,42 @@ impl UiNode {
         matches!(self, UiNode::Empty)
     }
 
+    /// Returns the layout [`Constraint`] attached directly to this node, if any.
+    #[inline]
+    #[must_use]
+    pub const fn constraint(&self) -> Option<Constraint> {
+        match self {
+            UiNode::Component(desc) => desc.constraint,
+            UiNode::Text(text) => text.constraint,
+            UiNode::Layout(layout) => layout.constraint,
+            UiNode::Fragment(_) | UiNode::Empty => None,
+        }
+    }
+
+    /// Attaches a layout [`Constraint`] to this node (used when placed inside a `Row` or `Column`).
+    #[inline]
+    #[must_use]
+    pub fn with_constraint(mut self, constraint: Constraint) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.constraint = Some(constraint);
+            }
+            UiNode::Text(text) => {
+                text.constraint = Some(constraint);
+            }
+            UiNode::Layout(layout) => {
+                layout.constraint = Some(constraint);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).with_constraint(constraint);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
     /// Returns a reference to the node's [`NodeKey`], if applicable.
     #[inline]
     #[must_use]
@@ -82,6 +130,7 @@ impl UiNode {
         match self {
             UiNode::Component(desc) => Some(&desc.key),
             UiNode::Text(text) => Some(&text.key),
+            UiNode::Layout(layout) => Some(&layout.key),
             UiNode::Fragment(_) | UiNode::Empty => None,
         }
     }
@@ -96,6 +145,9 @@ impl UiNode {
             }
             UiNode::Text(text) => {
                 text.key = key;
+            }
+            UiNode::Layout(layout) => {
+                layout.key = key;
             }
             UiNode::Fragment(children) => {
                 if let Some(first) = children.first_mut() {
@@ -135,6 +187,11 @@ impl UiNode {
                     text.key = NodeKey::positional(scope, index);
                 }
             }
+            UiNode::Layout(layout) => {
+                if let NodeKey::Positional { index, .. } = layout.key {
+                    layout.key = NodeKey::positional(scope, index);
+                }
+            }
             UiNode::Fragment(children) => {
                 for (idx, child) in children.iter_mut().enumerate() {
                     let child_node = std::mem::replace(child, UiNode::Empty);
@@ -161,6 +218,11 @@ impl UiNode {
             UiNode::Text(text) => {
                 if let NodeKey::Positional { scope, .. } = text.key {
                     text.key = NodeKey::positional(scope, new_index);
+                }
+            }
+            UiNode::Layout(layout) => {
+                if let NodeKey::Positional { scope, .. } = layout.key {
+                    layout.key = NodeKey::positional(scope, new_index);
                 }
             }
             UiNode::Fragment(_) | UiNode::Empty => {}

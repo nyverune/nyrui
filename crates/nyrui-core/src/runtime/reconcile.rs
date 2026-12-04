@@ -14,7 +14,7 @@ use crate::node::component::ComponentDescriptor;
 use crate::runtime::arena::{Arena, InstanceNode, NodeFlags};
 
 use smallvec::SmallVec;
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 
@@ -42,6 +42,7 @@ fn flatten_into(out: &mut Vec<ComponentDescriptor>, nodes: Vec<UiNode>) {
         match node {
             UiNode::Component(desc) => out.push(desc),
             UiNode::Text(text) => out.push(text.into_descriptor()),
+            UiNode::Layout(layout) => out.push(layout.into_descriptor()),
             UiNode::Fragment(children) => flatten_into(out, children),
             UiNode::Empty => {}
         }
@@ -149,7 +150,14 @@ pub fn reconcile_children(
             let desc = new_children[new_start]
                 .take()
                 .expect("prefix new child descriptor must be present");
-            update_matched_child(arena, old_id, desc.props, dirty_cell);
+            update_matched_child(
+                arena,
+                old_id,
+                desc,
+                dirty_cell,
+                &mut newly_mounted,
+                &mut unmounted,
+            );
             prefix_matched.push(old_id);
             old_start += 1;
             new_start += 1;
@@ -177,7 +185,14 @@ pub fn reconcile_children(
             let desc = new_children[new_end - 1]
                 .take()
                 .expect("suffix new child descriptor must be present");
-            update_matched_child(arena, old_id, desc.props, dirty_cell);
+            update_matched_child(
+                arena,
+                old_id,
+                desc,
+                dirty_cell,
+                &mut newly_mounted,
+                &mut unmounted,
+            );
             suffix_matched.push(old_id);
             old_end -= 1;
             new_end -= 1;
@@ -220,7 +235,14 @@ pub fn reconcile_children(
                 }
 
                 if let Some(old_id) = matched_id {
-                    update_matched_child(arena, old_id, new_desc.props, dirty_cell);
+                    update_matched_child(
+                        arena,
+                        old_id,
+                        new_desc,
+                        dirty_cell,
+                        &mut newly_mounted,
+                        &mut unmounted,
+                    );
                     middle_reconciled.push(old_id);
                 } else {
                     let new_id = mount_node(arena, parent_id, depth, new_desc, dirty_cell);
@@ -256,7 +278,14 @@ pub fn reconcile_children(
                 let matched_id = old_map.get_mut(&key).and_then(|queue| queue.pop_front());
 
                 if let Some(old_id) = matched_id {
-                    update_matched_child(arena, old_id, new_desc.props, dirty_cell);
+                    update_matched_child(
+                        arena,
+                        old_id,
+                        new_desc,
+                        dirty_cell,
+                        &mut newly_mounted,
+                        &mut unmounted,
+                    );
                     middle_reconciled.push(old_id);
                 } else {
                     let new_id = mount_node(arena, parent_id, depth, new_desc, dirty_cell);
@@ -311,14 +340,44 @@ pub fn reconcile_children(
     }
 }
 
-/// Updates a matched child's properties in-place, evaluating the fast-path [`crate::props::Props::props_eq`]
-/// hook to skip redundant updates and subtree re-renders.
+/// Updates a matched child's properties or layout specification in-place, evaluating
+/// the fast-path [`crate::props::Props::props_eq`] hook for components and recursively
+/// reconciling inline children for layout primitives.
 fn update_matched_child(
     arena: &mut Arena,
     node_id: NodeId,
-    new_props: Box<dyn Any>,
+    new_desc: ComponentDescriptor,
     dirty_cell: &Cell<bool>,
+    newly_mounted_out: &mut Vec<NodeId>,
+    unmounted_out: &mut Vec<NodeId>,
 ) {
+    // Update layout metadata and constraint attached to this node
+    if let Some(node) = arena.get_mut(node_id) {
+        node.constraint = new_desc.constraint;
+        node.layout = new_desc.layout;
+    } else {
+        return;
+    }
+
+    // Layout primitives own declarative inline children reconciled directly in-place
+    if let Some(inline_children) = new_desc.inline_children {
+        let (old_children, depth) = match arena.get(node_id) {
+            Some(n) => (n.children.clone(), n.depth),
+            None => return,
+        };
+        let child_recon = reconcile_children(
+            arena,
+            Some(node_id),
+            depth + 1,
+            &old_children,
+            inline_children,
+            dirty_cell,
+        );
+        newly_mounted_out.extend(child_recon.newly_mounted);
+        unmounted_out.extend(child_recon.unmounted);
+        return;
+    }
+
     let props_equal = {
         let node = match arena.get(node_id) {
             Some(n) => n,
@@ -326,12 +385,12 @@ fn update_matched_child(
         };
         node.instance
             .as_ref()
-            .is_some_and(|inst| inst.props_eq_erased(&*new_props))
+            .is_some_and(|inst| inst.props_eq_erased(&*new_desc.props))
     };
 
     if !props_equal {
         // Properties changed: update props in-place
-        if let Ok(should_render) = arena.update_props(node_id, new_props, dirty_cell) {
+        if let Ok(should_render) = arena.update_props(node_id, new_desc.props, dirty_cell) {
             if should_render.is_yes() {
                 if let Some(node) = arena.get_mut(node_id) {
                     node.flags.insert(NodeFlags::DIRTY);
@@ -345,8 +404,9 @@ fn update_matched_child(
     // if clean, subtree re-rendering is skipped.
 }
 
-/// Mounts a new component instance into the arena, setting [`NodeFlags::MOUNTED`],
-/// invoking [`crate::component::Component::on_mount`], and recursively mounting its initial rendered children.
+/// Mounts a new component instance or layout primitive into the arena, setting
+/// [`NodeFlags::MOUNTED`], invoking [`crate::component::Component::on_mount`] for components,
+/// and recursively mounting its initial children.
 pub fn mount_node(
     arena: &mut Arena,
     parent_id: Option<NodeId>,
@@ -358,9 +418,34 @@ pub fn mount_node(
     let type_id = descriptor.type_id;
     let props = descriptor.props;
     let factory = descriptor.factory;
+    let constraint = descriptor.constraint;
+    let layout = descriptor.layout;
+    let inline_children = descriptor.inline_children;
 
-    let node_id =
-        arena.allocate(|id| InstanceNode::placeholder(id, parent_id, depth, key, type_id));
+    let node_id = arena.allocate(|id| {
+        let mut node = InstanceNode::placeholder(id, parent_id, depth, key, type_id);
+        node.constraint = constraint;
+        node.layout = layout;
+        node
+    });
+
+    if let Some(children_vdom) = inline_children {
+        // Layout primitive: clear DIRTY flag (no Component::render) and mount inline children
+        if let Some(node) = arena.get_mut(node_id) {
+            node.flags.remove(NodeFlags::DIRTY);
+        }
+        let child_descriptors = flatten_ui_nodes(children_vdom);
+        check_duplicate_explicit_keys(&child_descriptors);
+        let mut children = Vec::with_capacity(child_descriptors.len());
+        for child_desc in child_descriptors {
+            let child_id = mount_node(arena, Some(node_id), depth + 1, child_desc, dirty_cell);
+            children.push(child_id);
+        }
+        if let Some(node) = arena.get_mut(node_id) {
+            node.children = children;
+        }
+        return node_id;
+    }
 
     if let Some(f) = factory {
         let mut ctx = ComponentContext::with_arena(node_id, dirty_cell, arena);

@@ -2,10 +2,12 @@
 
 use crate::component::Component;
 use crate::id::{NodeId, NodeKey};
+use crate::layout::LayoutKind;
 use crate::reactivity::SignalId;
 use crate::runtime::erased::{ComponentInstance, ErasedComponent};
 use crate::runtime::flags::NodeFlags;
 
+use ratatui::layout::{Constraint, Rect};
 use smallvec::SmallVec;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -23,12 +25,18 @@ pub struct InstanceNode {
     pub parent: Option<NodeId>,
     /// Ordered list of active child node identifiers.
     pub children: Vec<NodeId>,
-    /// Unique [`TypeId`] of the underlying component.
+    /// Unique [`TypeId`] of the underlying component or layout primitive.
     pub type_id: TypeId,
     /// Reconciliation key (explicit or positional).
     pub key: NodeKey,
     /// Tree depth from the root (root has depth 0).
     pub depth: u16,
+    /// Cached layout bounding rectangle computed during the Phase 4 Layout Pass (RFC-0001 §6.2 & §10.1).
+    pub rect: Rect,
+    /// Optional layout primitive specification (`Row`, `Column`, `Stack`, `Container`, `Spacer`).
+    pub layout: Option<LayoutKind>,
+    /// Optional constraint applied when this node is a child of a `Row` or `Column`.
+    pub constraint: Option<Constraint>,
     /// Status, focus, and dirty flags.
     pub flags: NodeFlags,
     /// Active signal subscriptions registered during rendering passes.
@@ -61,6 +69,9 @@ impl InstanceNode {
             type_id: TypeId::of::<C>(),
             key,
             depth,
+            rect: Rect::default(),
+            layout: None,
+            constraint: None,
             flags: NodeFlags::DIRTY,
             subscriptions: SmallVec::new(),
             instance: Some(Box::new(ComponentInstance::new(component, props))),
@@ -86,6 +97,9 @@ impl InstanceNode {
             type_id,
             key,
             depth,
+            rect: Rect::default(),
+            layout: None,
+            constraint: None,
             flags: NodeFlags::DIRTY,
             subscriptions: SmallVec::new(),
             instance: Some(instance),
@@ -110,6 +124,9 @@ impl InstanceNode {
             type_id,
             key,
             depth,
+            rect: Rect::default(),
+            layout: None,
+            constraint: None,
             flags: NodeFlags::DIRTY | NodeFlags::MOUNTED,
             subscriptions: SmallVec::new(),
             instance: None,
@@ -143,6 +160,9 @@ impl fmt::Debug for InstanceNode {
             .field("type_id", &self.type_id)
             .field("key", &self.key)
             .field("depth", &self.depth)
+            .field("rect", &self.rect)
+            .field("layout", &self.layout)
+            .field("constraint", &self.constraint)
             .field("flags", &self.flags)
             .field("subscriptions", &self.subscriptions)
             .field("has_instance", &self.instance.is_some())
