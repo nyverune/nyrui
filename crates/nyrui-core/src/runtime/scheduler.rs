@@ -259,21 +259,11 @@ impl Scheduler {
 
             // 7. For newly mounted children, clear initial DIRTY flag since their initial render is complete
             for &new_id in &recon.newly_mounted {
-                if let Some(new_node) = arena.get_mut(new_id) {
-                    new_node.flags.remove(NodeFlags::DIRTY);
-                }
+                clear_dirty_subtree(arena, new_id);
             }
 
-            // 8. Enqueue any matched children marked dirty during property updates
-            for &child_id in &recon.children {
-                if !recon.newly_mounted.contains(&child_id) {
-                    if let Some(child_node) = arena.get(child_id) {
-                        if child_node.flags.contains(NodeFlags::DIRTY) {
-                            self.enqueue(arena, child_id);
-                        }
-                    }
-                }
-            }
+            // 8. Enqueue any matched children (or layout descendants) marked dirty during property updates
+            self.enqueue_dirty_reconciled(arena, &recon.children, &recon.newly_mounted);
 
             // 9. Drain any newly dirtied nodes from signals mutated during render
             self.enqueue_dirty_nodes(arena, graph);
@@ -300,5 +290,45 @@ impl Scheduler {
         let result = f(graph);
         let rendered = self.flush(arena, graph, dirty_cell);
         (result, rendered)
+    }
+
+    /// Recursively traverses reconciled children (descending through layout primitives)
+    /// and enqueues any matched component instances flagged [`NodeFlags::DIRTY`].
+    fn enqueue_dirty_reconciled(
+        &mut self,
+        arena: &Arena,
+        children: &[NodeId],
+        newly_mounted: &[NodeId],
+    ) {
+        for &child_id in children {
+            if newly_mounted.contains(&child_id) {
+                continue;
+            }
+            if let Some(child_node) = arena.get(child_id) {
+                if child_node.flags.contains(NodeFlags::DIRTY) && child_node.instance.is_some() {
+                    self.enqueue(arena, child_id);
+                }
+                if child_node.layout.is_some() && !child_node.children.is_empty() {
+                    let descendants = child_node.children.clone();
+                    self.enqueue_dirty_reconciled(arena, &descendants, newly_mounted);
+                }
+            }
+        }
+    }
+}
+
+/// Clears [`NodeFlags::DIRTY`] on a newly mounted node and any nested descendants whose
+/// initial render already completed during [`crate::runtime::reconcile::mount_node`].
+fn clear_dirty_subtree(arena: &mut Arena, node_id: NodeId) {
+    let children = match arena.get_mut(node_id) {
+        Some(node) => {
+            node.flags.remove(NodeFlags::DIRTY);
+            node.children.clone()
+        }
+        None => return,
+    };
+
+    for child_id in children {
+        clear_dirty_subtree(arena, child_id);
     }
 }

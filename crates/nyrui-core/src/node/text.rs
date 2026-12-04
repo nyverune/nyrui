@@ -6,13 +6,17 @@ use crate::node::UiNode;
 use crate::node::component::ComponentDescriptor;
 use crate::props::SharedStr;
 
-/// A declarative text node holding a [`SharedStr`] and a [`NodeKey`].
+use ratatui::layout::Constraint;
+
+/// A declarative text node holding a [`SharedStr`], a [`NodeKey`], and an optional [`Constraint`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNode {
     /// Text content to be rendered.
     pub content: SharedStr,
     /// Stable reconciliation key.
     pub key: NodeKey,
+    /// Optional layout constraint applied when inside a `Row` or `Column`.
+    pub constraint: Option<Constraint>,
 }
 
 impl TextNode {
@@ -23,14 +27,25 @@ impl TextNode {
         Self {
             content: content.into(),
             key: NodeKey::positional(0, 0),
+            constraint: None,
         }
+    }
+
+    /// Attaches a layout [`Constraint`] to this text node.
+    #[inline]
+    #[must_use]
+    pub fn with_constraint(mut self, constraint: Constraint) -> Self {
+        self.constraint = Some(constraint);
+        self
     }
 
     /// Converts this text node into a [`ComponentDescriptor`] backed by [`TextComponent`].
     #[inline]
     #[must_use]
     pub fn into_descriptor(self) -> ComponentDescriptor {
-        ComponentDescriptor::of::<TextComponent>(self.content, self.key)
+        let mut desc = ComponentDescriptor::of::<TextComponent>(self.content, self.key);
+        desc.constraint = self.constraint;
+        desc
     }
 }
 
