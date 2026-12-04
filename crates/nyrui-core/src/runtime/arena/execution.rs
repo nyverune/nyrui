@@ -8,6 +8,7 @@ use crate::node::UiNode;
 use crate::reactivity::{ObserverId, ReactiveGraph};
 use crate::runtime::erased::ErasedComponent;
 
+use ratatui::layout::Rect;
 use std::any::Any;
 use std::cell::Cell;
 
@@ -142,6 +143,21 @@ impl Arena {
         self.with_instance_mut(id, |instance, arena| {
             let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
             instance.on_unmount(&mut ctx);
+        })
+    }
+
+    /// Invokes the `on_resize` lifecycle hook using Take-and-Restore when a node's
+    /// allocated layout [`Rect`] changes (**RFC-0001 §10.1**).
+    pub fn on_resize(
+        &mut self,
+        id: NodeId,
+        old_rect: Rect,
+        new_rect: Rect,
+        invalidated: &Cell<bool>,
+    ) -> Result<(), ArenaError> {
+        self.with_instance_mut(id, |instance, arena| {
+            let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
+            instance.on_resize(old_rect, new_rect, &mut ctx);
         })
     }
 

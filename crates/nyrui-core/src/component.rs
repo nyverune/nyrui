@@ -15,6 +15,8 @@ pub use should_render::ShouldRender;
 use crate::node::UiNode;
 use crate::props::Props;
 
+use ratatui::layout::Rect;
+
 /// Core contract for declarative, stateful, and stateless UI components.
 ///
 /// All components in Nyrui implement this trait as specified in **RFC-0001 §6.1**.
@@ -77,4 +79,8 @@ pub trait Component: 'static + Sized {
 
     /// Lifecycle hook called when the component loses keyboard focus.
     fn on_blur(&mut self, _ctx: &mut ComponentContext<Self>) {}
+
+    /// Lifecycle hook called when the component's allocated layout [`Rect`] changes
+    /// during the Phase 4 Layout Pass (**RFC-0001 §10.1**).
+    fn on_resize(&mut self, _old_rect: Rect, _new_rect: Rect, _ctx: &mut ComponentContext<Self>) {}
 }

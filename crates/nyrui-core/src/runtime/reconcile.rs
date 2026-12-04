@@ -351,15 +351,44 @@ fn update_matched_child(
     newly_mounted_out: &mut Vec<NodeId>,
     unmounted_out: &mut Vec<NodeId>,
 ) {
-    // Update layout metadata and constraint attached to this node
-    if let Some(node) = arena.get_mut(node_id) {
+    // Update constraint and (for stateless layout primitives) layout configuration.
+    let has_instance = if let Some(node) = arena.get_mut(node_id) {
         node.constraint = new_desc.constraint;
-        node.layout = new_desc.layout;
+        if node.instance.is_none() {
+            node.layout = new_desc.layout;
+            false
+        } else {
+            true
+        }
     } else {
         return;
+    };
+
+    // Update component properties in-place (applies to both standard and stateful layout components).
+    if has_instance {
+        let props_equal = {
+            let node = match arena.get(node_id) {
+                Some(n) => n,
+                None => return,
+            };
+            node.instance
+                .as_ref()
+                .is_some_and(|inst| inst.props_eq_erased(&*new_desc.props))
+        };
+
+        if !props_equal {
+            if let Ok(should_render) = arena.update_props(node_id, new_desc.props, dirty_cell) {
+                if should_render.is_yes() {
+                    if let Some(node) = arena.get_mut(node_id) {
+                        node.flags.insert(NodeFlags::DIRTY);
+                        dirty_cell.set(true);
+                    }
+                }
+            }
+        }
     }
 
-    // Layout primitives own declarative inline children reconciled directly in-place
+    // Reconcile inline declarative children for stateless and stateful layout containers.
     if let Some(inline_children) = new_desc.inline_children {
         let (old_children, depth) = match arena.get(node_id) {
             Some(n) => (n.children.clone(), n.depth),
@@ -375,33 +404,7 @@ fn update_matched_child(
         );
         newly_mounted_out.extend(child_recon.newly_mounted);
         unmounted_out.extend(child_recon.unmounted);
-        return;
     }
-
-    let props_equal = {
-        let node = match arena.get(node_id) {
-            Some(n) => n,
-            None => return,
-        };
-        node.instance
-            .as_ref()
-            .is_some_and(|inst| inst.props_eq_erased(&*new_desc.props))
-    };
-
-    if !props_equal {
-        // Properties changed: update props in-place
-        if let Ok(should_render) = arena.update_props(node_id, new_desc.props, dirty_cell) {
-            if should_render.is_yes() {
-                if let Some(node) = arena.get_mut(node_id) {
-                    node.flags.insert(NodeFlags::DIRTY);
-                    dirty_cell.set(true);
-                }
-            }
-        }
-    }
-    // Fast-path: if props are equal according to props_eq, update_props is skipped.
-    // If the node was already marked DIRTY (e.g. state change), it remains DIRTY;
-    // if clean, subtree re-rendering is skipped.
 }
 
 /// Mounts a new component instance or layout primitive into the arena, setting
@@ -429,10 +432,23 @@ pub fn mount_node(
         node
     });
 
-    if let Some(children_vdom) = inline_children {
-        // Layout primitive: clear DIRTY flag (no Component::render) and mount inline children
+    let has_factory = factory.is_some();
+    if let Some(f) = factory {
+        let mut ctx = ComponentContext::with_arena(node_id, dirty_cell, arena);
+        let instance = f(props, &mut ctx);
         if let Some(node) = arena.get_mut(node_id) {
-            node.flags.remove(NodeFlags::DIRTY);
+            node.instance = Some(instance);
+        }
+        // Invoke on_mount lifecycle hook for all mounted components (including stateful layouts)
+        let _ = arena.on_mount(node_id, dirty_cell);
+    }
+
+    if let Some(children_vdom) = inline_children {
+        // Layout primitive or stateful layout container: mount inline children directly
+        if !has_factory {
+            if let Some(node) = arena.get_mut(node_id) {
+                node.flags.remove(NodeFlags::DIRTY);
+            }
         }
         let child_descriptors = flatten_ui_nodes(children_vdom);
         check_duplicate_explicit_keys(&child_descriptors);
@@ -447,18 +463,12 @@ pub fn mount_node(
         return node_id;
     }
 
-    if let Some(f) = factory {
-        let mut ctx = ComponentContext::with_arena(node_id, dirty_cell, arena);
-        let instance = f(props, &mut ctx);
-        if let Some(node) = arena.get_mut(node_id) {
-            node.instance = Some(instance);
-        }
+    // Standard component without factory still invokes on_mount if instance exists
+    if !has_factory {
+        let _ = arena.on_mount(node_id, dirty_cell);
     }
 
-    // 1. Invoke on_mount lifecycle hook
-    let _ = arena.on_mount(node_id, dirty_cell);
-
-    // 2. Initial render pass to mount child hierarchy recursively
+    // Initial render pass to mount child hierarchy recursively
     let initial_vdom = arena.render(node_id, dirty_cell);
     if let Ok(ui_node) = initial_vdom {
         let child_descriptors = flatten_ui_nodes(vec![ui_node]);

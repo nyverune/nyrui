@@ -3,16 +3,18 @@
 use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
 use nyrui_core::id::{Key, NodeId, NodeKey};
 use nyrui_core::layout::{
-    Alignment, Column, Constraint, Container, Flex, HorizontalAlignment, LayoutKind, LayoutSolver,
-    Padding, Rect, ResizedNode, Row, SizeConstraints, Spacer, Spacing, Stack, VerticalAlignment,
-    compute_layout,
+    Alignment, Column, Constraint, Container, Direction, Flex, Grid, HorizontalAlignment,
+    LayoutKind, LayoutSolver, Padding, Rect, ResizedNode, Row, ScrollArea, ScrollAreaMsg,
+    ScrollAreaState, SizeConstraints, Spacer, Spacing, SplitPane, SplitPaneMsg, SplitPaneState,
+    Stack, VerticalAlignment, compute_layout,
 };
 use nyrui_core::node::{ComponentDescriptor, UiNode};
 use nyrui_core::props::Props;
 use nyrui_core::reactivity::Signal;
 use nyrui_core::runtime::Runtime;
 
-use std::cell::Cell;
+use ratatui::buffer::Buffer;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 // -----------------------------------------------------------------------------
@@ -608,4 +610,449 @@ fn zero_viewport_and_invalid_node_are_safe() {
     let empty_report = runtime.layout(stale, Rect::new(0, 0, 80, 24));
     assert_eq!(empty_report.nodes_laid_out, 0);
     assert!(empty_report.resized_nodes.is_empty());
+}
+
+// -----------------------------------------------------------------------------
+// Grid 2D Track Constraint Solver Tests
+// -----------------------------------------------------------------------------
+
+#[test]
+fn grid_2d_tracks_padding_spacing_and_cell_spans() {
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        Grid::new()
+            .padding(Padding::all(1))
+            .row_spacing(1)
+            .column_spacing(2)
+            .rows([
+                Constraint::Length(3),
+                Constraint::Fill(1),
+                Constraint::Length(2),
+            ])
+            .columns([
+                Constraint::Length(20),
+                Constraint::Fill(1),
+                Constraint::Length(16),
+            ])
+            // Header spans all 3 columns
+            .cell_span(0, 0, 1, 3, UiNode::text("Header"))
+            // Left sidebar spans rows 1..=2
+            .cell_span(1, 0, 2, 1, UiNode::text("Sidebar"))
+            // Center main cell (1, 1)
+            .cell(1, 1, UiNode::text("Main"))
+            // Right inspector cell (1, 2)
+            .cell(1, 2, UiNode::text("Inspector"))
+            // Footer spans columns 1..=2 on row 2
+            .cell_span(2, 1, 1, 2, UiNode::text("StatusBar"))
+            .into_descriptor(),
+    );
+
+    // Viewport 80x24 -> padded inner (1, 1, 78, 22)
+    // Columns in 78w with col_spacing=2:
+    //   col0: x=1..21 (w=20), gap 21..23
+    //   col1: x=23..61 (w=78-20-16-4=38), gap 61..63
+    //   col2: x=63..79 (w=16)
+    // Rows in 22h with row_spacing=1:
+    //   row0: y=1..4 (h=3), gap 4..5
+    //   row1: y=5..20 (h=22-3-2-2=15), gap 20..21
+    //   row2: y=21..23 (h=2)
+    runtime.layout(root, Rect::new(0, 0, 80, 24));
+    assert_eq!(rect_of(&runtime, root), Rect::new(0, 0, 80, 24));
+
+    let cells = children_of(&runtime, root);
+    assert_eq!(cells.len(), 5);
+    assert_eq!(rect_of(&runtime, cells[0]), Rect::new(1, 1, 78, 3)); // Header
+    assert_eq!(rect_of(&runtime, cells[1]), Rect::new(1, 5, 20, 18)); // Sidebar (15 + 1 + 2 = 18)
+    assert_eq!(rect_of(&runtime, cells[2]), Rect::new(23, 5, 38, 15)); // Main
+    assert_eq!(rect_of(&runtime, cells[3]), Rect::new(63, 5, 16, 15)); // Inspector
+    assert_eq!(rect_of(&runtime, cells[4]), Rect::new(23, 21, 56, 2)); // StatusBar (38 + 2 + 16 = 56)
+}
+
+#[test]
+fn grid_auto_flow_and_overflow_children_safe() {
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        Grid::new()
+            .rows([Constraint::Length(5), Constraint::Length(5)])
+            .columns([Constraint::Length(10), Constraint::Length(10)])
+            .children([
+                UiNode::text("0,0"),
+                UiNode::text("0,1"),
+                UiNode::text("1,0"),
+                UiNode::text("1,1"),
+                UiNode::text("overflow"),
+            ])
+            .into_descriptor(),
+    );
+
+    runtime.layout(root, Rect::new(0, 0, 30, 20));
+    let cells = children_of(&runtime, root);
+    assert_eq!(rect_of(&runtime, cells[0]), Rect::new(0, 0, 10, 5));
+    assert_eq!(rect_of(&runtime, cells[1]), Rect::new(10, 0, 10, 5));
+    assert_eq!(rect_of(&runtime, cells[2]), Rect::new(0, 5, 10, 5));
+    assert_eq!(rect_of(&runtime, cells[3]), Rect::new(10, 5, 10, 5));
+    assert_eq!(rect_of(&runtime, cells[4]), Rect::ZERO);
+}
+
+// -----------------------------------------------------------------------------
+// SplitPane Stateful Resizable Container & on_resize Tests
+// -----------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResizeProbeProps {
+    events: Rc<RefCell<Vec<(Rect, Rect)>>>,
+    invalidate_on_resize: bool,
+    renders: Rc<Cell<usize>>,
+}
+
+impl Props for ResizeProbeProps {
+    fn props_eq(&self, other: &Self) -> bool {
+        self.invalidate_on_resize == other.invalidate_on_resize
+    }
+}
+
+#[derive(Debug)]
+struct ResizeProbe {
+    events: Rc<RefCell<Vec<(Rect, Rect)>>>,
+    invalidate_on_resize: bool,
+    renders: Rc<Cell<usize>>,
+}
+
+impl Component for ResizeProbe {
+    type Props = ResizeProbeProps;
+    type Message = ();
+
+    fn create(props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self {
+            events: props.events.clone(),
+            invalidate_on_resize: props.invalidate_on_resize,
+            renders: props.renders.clone(),
+        }
+    }
+
+    fn render(&self, _props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
+        self.renders.set(self.renders.get() + 1);
+        UiNode::Empty
+    }
+
+    fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<Self>) {
+        self.events.borrow_mut().push((old_rect, new_rect));
+        if self.invalidate_on_resize {
+            ctx.invalidate();
+        }
+    }
+}
+
+#[test]
+fn split_pane_stateful_ratio_messages_drag_and_on_resize() {
+    let mut runtime = Runtime::new();
+    let left_events = Rc::new(RefCell::new(Vec::new()));
+    let right_events = Rc::new(RefCell::new(Vec::new()));
+    let left_renders = Rc::new(Cell::new(0));
+    let right_renders = Rc::new(Cell::new(0));
+
+    let root = runtime.mount_root(
+        SplitPane::horizontal(0.25)
+            .min_ratio(0.2)
+            .max_ratio(0.8)
+            .divider_size(1)
+            .first(
+                UiNode::component_of::<ResizeProbe>(ResizeProbeProps {
+                    events: left_events.clone(),
+                    invalidate_on_resize: true,
+                    renders: left_renders.clone(),
+                })
+                .with_key("left"),
+            )
+            .second(
+                UiNode::component_of::<ResizeProbe>(ResizeProbeProps {
+                    events: right_events.clone(),
+                    invalidate_on_resize: false,
+                    renders: right_renders.clone(),
+                })
+                .with_key("right"),
+            )
+            .into_descriptor(),
+    );
+
+    let viewport = Rect::new(0, 0, 81, 24);
+    // Usable width = 81 - 1 (divider) = 80; 25% => left=20, divider at x=20 (w=1), right=60
+    runtime.layout(root, viewport);
+
+    let panes = children_of(&runtime, root);
+    assert_eq!(panes.len(), 2);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 20, 24));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(21, 0, 60, 24));
+
+    // Verify divider rect helper
+    let state = runtime
+        .arena
+        .get(root)
+        .and_then(|n| n.instance.as_ref())
+        .and_then(|i| i.as_any().downcast_ref::<SplitPaneState>())
+        .expect("SplitPaneState mounted");
+    assert_eq!(state.divider_rect(viewport), Some(Rect::new(20, 0, 1, 24)));
+    assert_eq!(state.direction(), Direction::Horizontal);
+
+    // Verify on_resize triggered on initial layout and left's ctx.invalidate() scheduled a re-render
+    assert_eq!(
+        *left_events.borrow(),
+        vec![(Rect::ZERO, Rect::new(0, 0, 20, 24))]
+    );
+    assert_eq!(
+        *right_events.borrow(),
+        vec![(Rect::ZERO, Rect::new(21, 0, 60, 24))]
+    );
+    assert_eq!(left_renders.get(), 1);
+    let flushed = runtime.flush();
+    assert_eq!(flushed, 1);
+    assert_eq!(left_renders.get(), 2);
+    assert_eq!(right_renders.get(), 1);
+
+    // Resize via SetRatio (exceeding max_ratio 0.8 clamps cleanly to 0.8 -> left=64, right=16)
+    runtime.send_message(root, SplitPaneMsg::SetRatio(0.95));
+    runtime.flush();
+    runtime.layout(root, viewport);
+
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 64, 24));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(65, 0, 16, 24));
+    assert_eq!(
+        *left_events.borrow().last().expect("left resize"),
+        (Rect::new(0, 0, 20, 24), Rect::new(0, 0, 64, 24))
+    );
+    assert_eq!(
+        *right_events.borrow().last().expect("right resize"),
+        (Rect::new(21, 0, 60, 24), Rect::new(65, 0, 16, 24))
+    );
+
+    // Drag divider directly to column 40 (ratio = 40 / 80 = 0.5)
+    runtime.send_message(root, SplitPaneMsg::DragTo(40));
+    runtime.flush();
+    runtime.layout(root, viewport);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 40, 24));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(41, 0, 40, 24));
+
+    // AdjustRatio by -0.25 => ratio = 0.25 -> left=20, right=60
+    runtime.send_message(root, SplitPaneMsg::AdjustRatio(-0.25));
+    runtime.flush();
+    runtime.layout(root, viewport);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 20, 24));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(21, 0, 60, 24));
+
+    // Reset restores initial_ratio = 0.25 (already 0.25 -> steady state, no extra on_resize!)
+    let prev_count = left_events.borrow().len();
+    runtime.send_message(root, SplitPaneMsg::Reset);
+    runtime.flush();
+    runtime.layout(root, viewport);
+    assert_eq!(left_events.borrow().len(), prev_count);
+}
+
+#[test]
+fn split_pane_preserves_ratio_across_parent_rerenders() {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct WrapperProps {
+        tick: Signal<u32>,
+    }
+    impl Props for WrapperProps {}
+
+    #[derive(Debug)]
+    struct Wrapper;
+    impl Component for Wrapper {
+        type Props = WrapperProps;
+        type Message = ();
+
+        fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+            Self
+        }
+
+        fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+            let tick = props.tick.get(ctx);
+            SplitPane::vertical(0.3)
+                .with_key("main-split")
+                .first(UiNode::text(format!("Top #{tick}")))
+                .second(UiNode::text(format!("Bottom #{tick}")))
+                .into_node()
+        }
+    }
+
+    let mut runtime = Runtime::new();
+    let tick = runtime.reactive_graph.create_signal(0u32);
+    let root = runtime.mount_root(ComponentDescriptor::of::<Wrapper>(
+        WrapperProps { tick },
+        NodeKey::explicit("wrapper"),
+    ));
+
+    let viewport = Rect::new(0, 0, 60, 20);
+    runtime.layout(root, viewport);
+
+    let split_id = children_of(&runtime, root)[0];
+    let panes = children_of(&runtime, split_id);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 60, 6));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(0, 6, 60, 14));
+
+    // User resizes vertical split to 70%
+    runtime.send_message(split_id, SplitPaneMsg::SetRatio(0.7));
+    runtime.flush();
+    runtime.layout(root, viewport);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 60, 14));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(0, 14, 60, 6));
+
+    // Parent re-renders with a new tick -> SplitPane MUST preserve user's 0.7 ratio!
+    runtime.batch(|cx| tick.set(cx, 1));
+    runtime.layout(root, viewport);
+    assert_eq!(children_of(&runtime, root)[0], split_id);
+    assert_eq!(rect_of(&runtime, panes[0]), Rect::new(0, 0, 60, 14));
+    assert_eq!(rect_of(&runtime, panes[1]), Rect::new(0, 14, 60, 6));
+}
+
+// -----------------------------------------------------------------------------
+// ScrollArea Stateful Viewport Clipping & Buffer Clipping Tests
+// -----------------------------------------------------------------------------
+
+#[test]
+fn scroll_area_clips_child_rects_and_clamps_on_scroll_and_resize() {
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        ScrollArea::new()
+            .content_size(60, 30)
+            .padding(Padding::all(1))
+            .child(
+                Column::new()
+                    .child_with(Constraint::Length(5), UiNode::text("Item 0"))
+                    .child_with(Constraint::Length(5), UiNode::text("Item 1"))
+                    .child_with(Constraint::Length(5), UiNode::text("Item 2"))
+                    .child_with(Constraint::Length(5), UiNode::text("Item 3"))
+                    .child_with(Constraint::Length(5), UiNode::text("Item 4"))
+                    .child_with(Constraint::Length(5), UiNode::text("Item 5")),
+            )
+            .into_descriptor(),
+    );
+
+    // Viewport (10, 5, 42, 12) with Padding::all(1) -> inner clipped viewport (11, 6, 40, 10)
+    let viewport = Rect::new(10, 5, 42, 12);
+    runtime.layout(root, viewport);
+
+    assert_eq!(rect_of(&runtime, root), viewport);
+    let col_id = children_of(&runtime, root)[0];
+    let items = children_of(&runtime, col_id);
+
+    // At offset (0, 0): visible virtual window is x:[0..40), y:[0..10)
+    assert_eq!(rect_of(&runtime, items[0]), Rect::new(11, 6, 40, 5));
+    assert_eq!(rect_of(&runtime, items[1]), Rect::new(11, 11, 40, 5));
+    assert_eq!(rect_of(&runtime, items[2]), Rect::ZERO);
+    assert_eq!(rect_of(&runtime, items[3]), Rect::ZERO);
+
+    // Scroll by (5, 8): visible virtual window is x:[5..45), y:[8..18)
+    runtime.send_message(root, ScrollAreaMsg::ScrollBy { dx: 5, dy: 8 });
+    runtime.flush();
+    runtime.layout(root, viewport);
+
+    assert_eq!(rect_of(&runtime, items[0]), Rect::ZERO); // y:[0..5) above
+    assert_eq!(rect_of(&runtime, items[1]), Rect::new(11, 6, 40, 2)); // y:[8..10) clipped top
+    assert_eq!(rect_of(&runtime, items[2]), Rect::new(11, 8, 40, 5)); // y:[10..15) full
+    assert_eq!(rect_of(&runtime, items[3]), Rect::new(11, 13, 40, 3)); // y:[15..18) clipped bottom
+    assert_eq!(rect_of(&runtime, items[4]), Rect::ZERO); // y:[20..25) below
+    assert_eq!(rect_of(&runtime, items[5]), Rect::ZERO); // y:[25..30) below
+
+    // ScrollToBottom clamps to max_offset_y = 30 - 10 = 20
+    runtime.send_message(root, ScrollAreaMsg::ScrollToBottom);
+    runtime.send_message(root, ScrollAreaMsg::ScrollToRight);
+    runtime.flush();
+    runtime.layout(root, viewport);
+
+    let state = runtime
+        .arena
+        .get(root)
+        .and_then(|n| n.instance.as_ref())
+        .and_then(|i| i.as_any().downcast_ref::<ScrollAreaState>())
+        .expect("ScrollAreaState mounted");
+    assert_eq!(state.scroll_offset(), (20, 20)); // max_x = 60 - 40 = 20, max_y = 30 - 10 = 20
+    assert_eq!(rect_of(&runtime, items[4]), Rect::new(11, 6, 40, 5));
+    assert_eq!(rect_of(&runtime, items[5]), Rect::new(11, 11, 40, 5));
+
+    // Grow viewport to 70x40 (inner 68x38 > content 60x30): on_resize clamps scroll_offset to (0, 0)!
+    runtime.layout(root, Rect::new(0, 0, 70, 40));
+    let resized_state = runtime
+        .arena
+        .get(root)
+        .and_then(|n| n.instance.as_ref())
+        .and_then(|i| i.as_any().downcast_ref::<ScrollAreaState>())
+        .expect("ScrollAreaState mounted");
+    assert_eq!(resized_state.scroll_offset(), (0, 0));
+    assert_eq!(resized_state.viewport(), Rect::new(1, 1, 68, 38));
+}
+
+#[test]
+fn scroll_area_2d_nested_clipping_and_buffer_blitting() {
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        ScrollArea::new()
+            .content_size(50, 40)
+            .initial_offset(5, 5)
+            .child(
+                Row::new()
+                    .child_with(Constraint::Length(10), UiNode::text("LeftCol"))
+                    .child_with(
+                        Constraint::Length(20),
+                        ScrollArea::new()
+                            .content_size(30, 30)
+                            .initial_offset(2, 3)
+                            .child(
+                                Container::new()
+                                    .width(Constraint::Length(12))
+                                    .height(Constraint::Length(12))
+                                    .child(UiNode::text("InnerBox")),
+                            ),
+                    ),
+            )
+            .into_descriptor(),
+    );
+
+    // Outer viewport (2, 2, 20, 10) at offset (5, 5) => visible virtual x:[5..25), y:[5..15)
+    runtime.layout(root, Rect::new(2, 2, 20, 10));
+
+    let row_id = children_of(&runtime, root)[0];
+    let row_children = children_of(&runtime, row_id);
+    let left_col = row_children[0];
+    let inner_scroll = row_children[1];
+    let inner_container = children_of(&runtime, inner_scroll)[0];
+
+    // LeftCol occupies virtual x:[0..10), y:[0..40) -> clipped to x:[5..10) => screen (2, 2, 5, 10)
+    assert_eq!(rect_of(&runtime, left_col), Rect::new(2, 2, 5, 10));
+
+    // Inner ScrollArea occupies virtual x:[10..30), y:[0..40) -> clipped to x:[10..25), y:[5..15)
+    // Screen rect: x = 2 + (10 - 5) = 7, y = 2, width = 15, height = 10
+    assert_eq!(rect_of(&runtime, inner_scroll), Rect::new(7, 2, 15, 10));
+
+    // Inner ScrollArea had dy_cut = 5 from outer scroll + its own offset (2, 3) => effective offset (2, 8).
+    // Inner Container is virtual (0, 0, 12, 12) -> visible x:[2..12) (w=10), y:[8..12) (h=4)
+    // Positioned at inner viewport origin (7, 2) => Rect(7, 2, 10, 4), strictly within outer (2, 2, 20, 10)!
+    let inner_rect = rect_of(&runtime, inner_container);
+    assert_eq!(inner_rect, Rect::new(7, 2, 10, 4));
+    assert_eq!(inner_rect.intersection(Rect::new(2, 2, 20, 10)), inner_rect);
+
+    // Verify ScrollAreaState::clip_buffer copies strictly inside cached viewport
+    let mut virtual_buf = Buffer::empty(Rect::new(0, 0, 50, 40));
+    virtual_buf
+        .cell_mut((5, 5))
+        .expect("cell in virtual buf")
+        .set_char('#');
+    virtual_buf
+        .cell_mut((0, 0))
+        .expect("cell in virtual buf")
+        .set_char('X');
+
+    let mut frame_buf = Buffer::empty(Rect::new(0, 0, 30, 20));
+    let outer_state = runtime
+        .arena
+        .get(root)
+        .and_then(|n| n.instance.as_ref())
+        .and_then(|i| i.as_any().downcast_ref::<ScrollAreaState>())
+        .expect("outer ScrollAreaState");
+    outer_state.clip_buffer(&virtual_buf, &mut frame_buf);
+
+    // Virtual (5, 5) maps to screen viewport origin (2, 2)
+    assert_eq!(frame_buf.cell((2, 2)).map(|c| c.symbol()), Some("#"));
+    // Outside viewport (0, 0) remains untouched space
+    assert_eq!(frame_buf.cell((0, 0)).map(|c| c.symbol()), Some(" "));
 }

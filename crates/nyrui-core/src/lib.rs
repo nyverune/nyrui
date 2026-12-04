@@ -16,10 +16,12 @@ pub use callback::Callback;
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
 pub use id::{Key, NodeId, NodeKey};
 pub use layout::{
-    Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex,
-    HorizontalAlignment, LayoutKind, LayoutNode, LayoutResult, LayoutSolver, Padding, Rect,
-    ResizedNode, Row, SizeConstraints, Spacer, Spacing, Stack, StackLayout, VerticalAlignment,
-    compute_layout,
+    Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex, Grid,
+    GridLayout, GridPlacement, HorizontalAlignment, LayoutKind, LayoutNode, LayoutResult,
+    LayoutSolver, Padding, Rect, ResizedNode, Row, ScrollArea, ScrollAreaMsg, ScrollAreaProps,
+    ScrollAreaState, SizeConstraints, Spacer, Spacing, SplitPane, SplitPaneMsg, SplitPaneProps,
+    SplitPaneState, SplitRects, Stack, StackLayout, VerticalAlignment, ViewportClip,
+    clip_buffer_to_viewport, clip_rect_to_viewport, compute_layout, compute_layout_with_dirty,
 };
 pub use node::{Children, ComponentDescriptor, SlotFn, TextNode, UiNode};
 pub use props::{Props, SharedStr};

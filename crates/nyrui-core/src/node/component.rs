@@ -118,6 +118,23 @@ impl ComponentDescriptor {
         self
     }
 
+    /// Attaches a [`LayoutKind`] specification to this descriptor.
+    #[inline]
+    #[must_use]
+    pub fn with_layout(mut self, layout: LayoutKind) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    /// Attaches inline declarative children to this descriptor (used by layout primitives
+    /// and stateful layout containers).
+    #[inline]
+    #[must_use]
+    pub fn with_inline_children(mut self, children: Vec<UiNode>) -> Self {
+        self.inline_children = Some(children);
+        self
+    }
+
     /// Downcasts a reference to the inner props if the requested type matches.
     #[inline]
     #[must_use]
