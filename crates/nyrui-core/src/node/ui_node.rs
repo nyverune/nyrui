@@ -6,8 +6,11 @@ use crate::layout::LayoutNode;
 use crate::node::component::ComponentDescriptor;
 use crate::node::text::TextNode;
 use crate::props::{Props, SharedStr};
+use crate::renderer::{CanvasDraw, NativeWidget};
 
-use ratatui::layout::Constraint;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Rect};
+use ratatui::widgets::Widget;
 
 /// Declarative representation of an unmounted UI node.
 ///
@@ -78,6 +81,23 @@ impl UiNode {
     #[must_use]
     pub const fn empty() -> Self {
         UiNode::Empty
+    }
+
+    /// Creates a [`UiNode`] embedding any [`ratatui::widgets::Widget`] via [`NativeWidget`].
+    #[inline]
+    #[must_use]
+    pub fn native_widget<W: Widget + Clone + 'static>(widget: W) -> Self {
+        NativeWidget::new(widget).into_node()
+    }
+
+    /// Creates a [`UiNode`] executing a synchronous drawing closure during Phase 5 via [`CanvasDraw`].
+    #[inline]
+    #[must_use]
+    pub fn canvas_draw<F>(draw_fn: F) -> Self
+    where
+        F: Fn(&mut Frame<'_>, Rect) + 'static,
+    {
+        CanvasDraw::new(draw_fn).into_node()
     }
 
     /// Returns `true` if this node is [`UiNode::Empty`].

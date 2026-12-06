@@ -11,17 +11,19 @@ use nyrui_core::node::{ComponentDescriptor, TextNode, UiNode};
 use nyrui_core::props::{Props, SharedStr};
 use nyrui_core::reactivity::Signal;
 use nyrui_core::renderer::{
-    RatatuiRenderer, TerminalGuard, TerminalGuardConfig, buffer_to_string, install_panic_hook,
-    is_panic_hook_installed,
+    CanvasDraw, NativeWidget, RatatuiRenderer, TerminalGuard, TerminalGuardConfig,
+    buffer_to_string, install_panic_hook, is_panic_hook_installed,
 };
 use nyrui_core::runtime::Runtime;
 
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::Block;
+use ratatui::widgets::{Block, List, ListItem, ListState, Sparkline, Widget};
 use ratatui::{Frame, Viewport};
+use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::panic;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 // -----------------------------------------------------------------------------
@@ -517,4 +519,239 @@ fn terminal_guard_restores_on_panic_and_panic_hook_is_installed() {
     assert!(emitted.contains("\x1b[?25l"));
     assert!(emitted.contains("\x1b[?25h"));
     assert!(emitted.contains("\x1b[?1049l"));
+}
+
+// -----------------------------------------------------------------------------
+// Direct Ratatui Escape Hatch Tests (`NativeWidget<W>` & `CanvasDraw`)
+// -----------------------------------------------------------------------------
+
+#[test]
+fn native_widget_sparkline_and_block_in_nested_layout_tree() {
+    let mut runtime = Runtime::new();
+    let metrics = [0u64, 2, 4, 6, 8, 6, 4, 2];
+    let spark_style = Style::new().fg(Color::Green);
+
+    // 20 × 5 layout:
+    // - Top Stack (height 4): Block::bordered().title("CPU") layered behind padded Sparkline
+    // - Bottom Row (height 1): label + UiNode::canvas_draw badge
+    let root = runtime.mount_root(
+        Column::new()
+            .child(
+                Stack::new()
+                    .constraint(Constraint::Length(4))
+                    .child(NativeWidget::new(Block::bordered().title("CPU")))
+                    .child(
+                        Container::new().padding(Padding::all(1)).child(
+                            NativeWidget::new(
+                                Sparkline::default().data(metrics).max(8).style(spark_style),
+                            )
+                            .with_key("cpu_sparkline"),
+                        ),
+                    ),
+            )
+            .child(
+                Row::new()
+                    .constraint(Constraint::Length(1))
+                    .child_with(Constraint::Length(8), UiNode::text("Status: "))
+                    .child(
+                        CanvasDraw::new(|frame, area| {
+                            frame.render_widget(
+                                ratatui::text::Span::styled("OK", Style::new().fg(Color::Cyan)),
+                                area,
+                            );
+                        })
+                        .constraint(Constraint::Fill(1)),
+                    ),
+            )
+            .into_descriptor(),
+    );
+
+    let renderer = RatatuiRenderer::new();
+    let buffer = renderer
+        .render_to_buffer(&mut runtime, root, 20, 5)
+        .expect("render escape-hatch tree");
+
+    // Build expected buffer using native Ratatui widgets directly.
+    let mut expected = Buffer::empty(Rect::new(0, 0, 20, 5));
+    Block::bordered()
+        .title("CPU")
+        .render(Rect::new(0, 0, 20, 4), &mut expected);
+    Sparkline::default()
+        .data(metrics)
+        .max(8)
+        .style(spark_style)
+        .render(Rect::new(1, 1, 18, 2), &mut expected);
+    ratatui::text::Text::raw("Status: ").render(Rect::new(0, 4, 8, 1), &mut expected);
+    ratatui::text::Span::styled("OK", Style::new().fg(Color::Cyan))
+        .render(Rect::new(8, 4, 12, 1), &mut expected);
+
+    assert_eq!(buffer, expected);
+}
+
+#[test]
+fn reactive_signal_updates_native_widget_sparkline_preserving_node_id() {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct MetricsProps {
+        data: Signal<Vec<u64>>,
+    }
+    impl Props for MetricsProps {
+        fn props_eq(&self, other: &Self) -> bool {
+            self == other
+        }
+    }
+
+    #[derive(Debug)]
+    struct MetricsPanel;
+    impl Component for MetricsPanel {
+        type Props = MetricsProps;
+        type Message = ();
+
+        fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+            Self
+        }
+
+        fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+            let values = props.data.get(ctx);
+            UiNode::native_widget(
+                Sparkline::default()
+                    .block(Block::bordered().title("Load"))
+                    .data(values)
+                    .max(8),
+            )
+            .with_key("spark")
+        }
+    }
+
+    let mut runtime = Runtime::new();
+    let data = runtime.reactive_graph.create_signal(vec![0u64, 0, 8, 8]);
+    let root = runtime.mount_root(ComponentDescriptor::of::<MetricsPanel>(
+        MetricsProps { data },
+        NodeKey::explicit("metrics_panel"),
+    ));
+
+    let spark_id_before = runtime.arena.get(root).expect("root").children[0];
+
+    let renderer = RatatuiRenderer::new();
+    let mut terminal = RatatuiRenderer::test_terminal(10, 3).expect("test terminal");
+    renderer
+        .render_frame(&mut terminal, &mut runtime, root)
+        .expect("frame 1");
+
+    let mut expected_1 = Buffer::empty(Rect::new(0, 0, 10, 3));
+    Sparkline::default()
+        .block(Block::bordered().title("Load"))
+        .data([0u64, 0, 8, 8])
+        .max(8)
+        .render(Rect::new(0, 0, 10, 3), &mut expected_1);
+    assert_eq!(terminal.backend().buffer(), &expected_1);
+
+    // Update signal and verify in-place reconciliation preserves NodeId and updates Sparkline bars.
+    runtime.batch(|cx| {
+        data.set(cx, vec![8, 8, 0, 0]);
+    });
+
+    let spark_id_after = runtime.arena.get(root).expect("root").children[0];
+    assert_eq!(spark_id_before, spark_id_after);
+
+    renderer
+        .render_frame(&mut terminal, &mut runtime, root)
+        .expect("frame 2");
+
+    let mut expected_2 = Buffer::empty(Rect::new(0, 0, 10, 3));
+    Sparkline::default()
+        .block(Block::bordered().title("Load"))
+        .data([8u64, 8, 0, 0])
+        .max(8)
+        .render(Rect::new(0, 0, 10, 3), &mut expected_2);
+    assert_eq!(terminal.backend().buffer(), &expected_2);
+}
+
+#[test]
+fn canvas_draw_renders_stateful_ratatui_list_without_frame_lifetime_leak() {
+    let state = Rc::new(RefCell::new(ListState::default().with_selected(Some(1))));
+    let state_for_draw = state.clone();
+
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        UiNode::canvas_draw(move |frame, area| {
+            let list = List::new([
+                ListItem::new("Alpha"),
+                ListItem::new("Beta"),
+                ListItem::new("Gamma"),
+            ])
+            .highlight_symbol("> ");
+            frame.render_stateful_widget(list, area, &mut state_for_draw.borrow_mut());
+        })
+        .into_descriptor_for_test(),
+    );
+
+    let renderer = RatatuiRenderer::new();
+    let buffer = renderer
+        .render_to_buffer(&mut runtime, root, 10, 3)
+        .expect("render stateful list via CanvasDraw");
+
+    assert_eq!(
+        buffer_to_string(&buffer),
+        "  Alpha   \n> Beta    \n  Gamma   "
+    );
+}
+
+#[test]
+fn scroll_area_culls_offscreen_canvas_draw_and_native_widget() {
+    let draw_calls = Rc::new(Cell::new(0usize));
+    let draw_calls_clone = draw_calls.clone();
+
+    let mut runtime = Runtime::new();
+    let root = runtime.mount_root(
+        ScrollArea::new()
+            .content_height(6)
+            .child(
+                Column::new()
+                    .child(
+                        NativeWidget::new(Block::bordered().title("Top"))
+                            .constraint(Constraint::Length(3)),
+                    )
+                    .child(
+                        CanvasDraw::new(move |frame, area| {
+                            draw_calls_clone.set(draw_calls_clone.get() + 1);
+                            frame.render_widget(Block::bordered().title("Bot"), area);
+                        })
+                        .constraint(Constraint::Length(3)),
+                    ),
+            )
+            .into_descriptor(),
+    );
+
+    let renderer = RatatuiRenderer::new();
+    let mut terminal = RatatuiRenderer::test_terminal(10, 3).expect("test terminal");
+
+    // At offset (0, 0), only "Top" is visible; "Bot" CanvasDraw is culled and never invoked.
+    renderer
+        .render_frame(&mut terminal, &mut runtime, root)
+        .expect("top scroll frame");
+    assert_eq!(draw_calls.get(), 0);
+    assert!(buffer_to_string(terminal.backend().buffer()).contains("Top"));
+
+    // Scroll down by 3 rows: "Bot" enters viewport and its CanvasDraw closure runs.
+    runtime.send_message(root, ScrollAreaMsg::ScrollBy { dx: 0, dy: 3 });
+    runtime.flush();
+
+    renderer
+        .render_frame(&mut terminal, &mut runtime, root)
+        .expect("bottom scroll frame");
+    assert_eq!(draw_calls.get(), 1);
+    assert!(buffer_to_string(terminal.backend().buffer()).contains("Bot"));
+}
+
+trait UiNodeTestExt {
+    fn into_descriptor_for_test(self) -> ComponentDescriptor;
+}
+
+impl UiNodeTestExt for UiNode {
+    fn into_descriptor_for_test(self) -> ComponentDescriptor {
+        match self {
+            UiNode::Component(desc) => desc,
+            other => panic!("expected UiNode::Component, got {other:?}"),
+        }
+    }
 }
