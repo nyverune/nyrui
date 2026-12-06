@@ -10,6 +10,7 @@ pub mod layout;
 pub mod node;
 pub mod props;
 pub mod reactivity;
+pub mod renderer;
 pub mod runtime;
 
 pub use callback::Callback;
@@ -23,11 +24,15 @@ pub use layout::{
     SplitPaneState, SplitRects, Stack, StackLayout, VerticalAlignment, ViewportClip,
     clip_buffer_to_viewport, clip_rect_to_viewport, compute_layout, compute_layout_with_dirty,
 };
-pub use node::{Children, ComponentDescriptor, SlotFn, TextNode, UiNode};
+pub use node::{Children, ComponentDescriptor, SlotFn, TextComponent, TextNode, TextProps, UiNode};
 pub use props::{Props, SharedStr};
 pub use reactivity::{
     Computed, ComputedId, ComputedState, ObserverId, ReactiveContext, ReactiveGraph, Signal,
     SignalError, SignalId,
+};
+pub use renderer::{
+    DrawResult, RatatuiRenderer, TerminalGuard, TerminalGuardConfig, buffer_to_string,
+    install_panic_hook, is_panic_hook_installed,
 };
 pub use runtime::{
     Arena, ArenaError, InstanceNode, MessageQueue, NodeFlags, QueuedMessage, Runtime,

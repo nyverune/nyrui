@@ -4,15 +4,21 @@ use crate::component::{Component, ComponentContext, RenderContext, ShouldRender}
 use crate::id::NodeKey;
 use crate::node::UiNode;
 use crate::node::component::ComponentDescriptor;
-use crate::props::SharedStr;
+use crate::props::{Props, SharedStr};
 
-use ratatui::layout::Constraint;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Rect};
+use ratatui::style::Style;
+use ratatui::text::Text;
 
-/// A declarative text node holding a [`SharedStr`], a [`NodeKey`], and an optional [`Constraint`].
+/// A declarative text node holding a [`SharedStr`], optional [`Style`], a [`NodeKey`],
+/// and an optional [`Constraint`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNode {
     /// Text content to be rendered.
     pub content: SharedStr,
+    /// Visual style applied when rendering the text into a Ratatui frame.
+    pub style: Style,
     /// Stable reconciliation key.
     pub key: NodeKey,
     /// Optional layout constraint applied when inside a `Row` or `Column`.
@@ -20,15 +26,24 @@ pub struct TextNode {
 }
 
 impl TextNode {
-    /// Creates a new [`TextNode`] with default positional identity.
+    /// Creates a new [`TextNode`] with default style and positional identity.
     #[inline]
     #[must_use]
     pub fn new(content: impl Into<SharedStr>) -> Self {
         Self {
             content: content.into(),
+            style: Style::default(),
             key: NodeKey::positional(0, 0),
             constraint: None,
         }
+    }
+
+    /// Applies a Ratatui [`Style`] to this text node.
+    #[inline]
+    #[must_use]
+    pub fn style(mut self, style: impl Into<Style>) -> Self {
+        self.style = style.into();
+        self
     }
 
     /// Attaches a layout [`Constraint`] to this text node.
@@ -43,26 +58,51 @@ impl TextNode {
     #[inline]
     #[must_use]
     pub fn into_descriptor(self) -> ComponentDescriptor {
-        let mut desc = ComponentDescriptor::of::<TextComponent>(self.content, self.key);
+        let mut desc = ComponentDescriptor::of::<TextComponent>(
+            TextProps {
+                content: self.content,
+                style: self.style,
+            },
+            self.key,
+        );
         desc.constraint = self.constraint;
         desc
     }
 }
 
-/// Built-in leaf component rendering text.
+/// Properties consumed by [`TextComponent`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextProps {
+    /// Text content to render.
+    pub content: SharedStr,
+    /// Visual style applied to the rendered text.
+    pub style: Style,
+}
+
+impl Props for TextProps {
+    #[inline]
+    fn props_eq(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+/// Built-in leaf component rendering text into a [`ratatui::Frame`] during Phase 5.
 #[derive(Debug)]
 pub struct TextComponent {
     /// Cached text content.
     pub content: SharedStr,
+    /// Cached text style.
+    pub style: Style,
 }
 
 impl Component for TextComponent {
-    type Props = SharedStr;
+    type Props = TextProps;
     type Message = ();
 
     fn create(props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
         Self {
-            content: props.clone(),
+            content: props.content.clone(),
+            style: props.style,
         }
     }
 
@@ -71,8 +111,9 @@ impl Component for TextComponent {
         new_props: &Self::Props,
         _ctx: &mut ComponentContext<Self>,
     ) -> ShouldRender {
-        if self.content != *new_props {
-            self.content = new_props.clone();
+        if self.content != new_props.content || self.style != new_props.style {
+            self.content = new_props.content.clone();
+            self.style = new_props.style;
             ShouldRender::Yes
         } else {
             ShouldRender::No
@@ -82,16 +123,26 @@ impl Component for TextComponent {
     fn render(&self, _props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
         UiNode::Empty
     }
+
+    fn draw(&self, _props: &Self::Props, frame: &mut Frame<'_>, area: Rect) {
+        if area.is_empty() {
+            return;
+        }
+        let text = Text::styled(self.content.as_str(), self.style);
+        frame.render_widget(text, area);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
 
     #[test]
     fn text_node_creation() {
-        let node = TextNode::new("hello");
+        let node = TextNode::new("hello").style(Style::new().fg(Color::Cyan));
         assert_eq!(node.content, "hello");
+        assert_eq!(node.style, Style::new().fg(Color::Cyan));
         assert_eq!(node.key, NodeKey::positional(0, 0));
 
         let descriptor = node.into_descriptor();
