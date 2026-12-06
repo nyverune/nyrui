@@ -1,6 +1,7 @@
 //! Declarative text node wrapper and primitive component.
 
 use crate::component::{Component, ComponentContext, RenderContext, ShouldRender};
+use crate::focus::FocusOptions;
 use crate::id::NodeKey;
 use crate::node::UiNode;
 use crate::node::component::ComponentDescriptor;
@@ -23,6 +24,8 @@ pub struct TextNode {
     pub key: NodeKey,
     /// Optional layout constraint applied when inside a `Row` or `Column`.
     pub constraint: Option<Constraint>,
+    /// Declarative focus configuration applied on mount and reconciliation (**RFC-0001 §9.1**).
+    pub focus: FocusOptions,
 }
 
 impl TextNode {
@@ -35,6 +38,7 @@ impl TextNode {
             style: Style::default(),
             key: NodeKey::positional(0, 0),
             constraint: None,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -66,6 +70,7 @@ impl TextNode {
             self.key,
         );
         desc.constraint = self.constraint;
+        desc.focus = self.focus;
         desc
     }
 }

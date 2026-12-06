@@ -3,6 +3,7 @@
 //!
 //! Implements the core layout primitives specified in **RFC-0001 §3.2 and §10.1**.
 
+use crate::focus::FocusOptions;
 use crate::id::{Key, NodeKey};
 use crate::layout::alignment::Alignment;
 use crate::layout::constraints::SizeConstraints;
@@ -152,6 +153,8 @@ pub struct LayoutNode {
     pub key: NodeKey,
     /// Declarative child nodes contained inside this layout node.
     pub children: Children,
+    /// Declarative focus configuration applied on mount and reconciliation (**RFC-0001 §9.1**).
+    pub focus: FocusOptions,
 }
 
 impl LayoutNode {
@@ -164,6 +167,7 @@ impl LayoutNode {
             constraint: None,
             key: NodeKey::positional(0, 0),
             children: Children::new(),
+            focus: FocusOptions::new(),
         }
     }
 
@@ -336,6 +340,7 @@ impl Row {
             constraint: self.constraint,
             key: self.key,
             children: self.children,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -514,6 +519,7 @@ impl Column {
             constraint: self.constraint,
             key: self.key,
             children: self.children,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -664,6 +670,7 @@ impl Stack {
             constraint: self.constraint,
             key: self.key,
             children: self.children,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -875,6 +882,7 @@ impl Container {
             constraint: self.constraint,
             key: self.key,
             children: self.children,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -1026,6 +1034,7 @@ impl Spacer {
             constraint: self.constraint,
             key: self.key,
             children: Children::new(),
+            focus: FocusOptions::new(),
         }
     }
 
