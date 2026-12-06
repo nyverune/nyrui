@@ -32,6 +32,20 @@ struct ParsedField {
 }
 
 pub fn expand_derive_props(input: DeriveInput) -> Result<TokenStream> {
+    expand_props_impl(&input, true, None)
+}
+
+/// Generates the typestate builder, `Props` impl (with per-field `PartialEq` specialization),
+/// and `into_node()` / `into_descriptor()` convenience methods for a `#[component]` props struct.
+pub fn expand_component_props(input: &DeriveInput, component_ident: &Ident) -> Result<TokenStream> {
+    expand_props_impl(input, false, Some(component_ident))
+}
+
+fn expand_props_impl(
+    input: &DeriveInput,
+    use_struct_partial_eq: bool,
+    component_ident: Option<&Ident>,
+) -> Result<TokenStream> {
     let struct_ident = &input.ident;
     let vis = &input.vis;
     let generics = &input.generics;
@@ -425,6 +439,103 @@ pub fn expand_derive_props(input: DeriveInput) -> Result<TokenStream> {
         format!("Creates a new [`{builder_ident}`] for constructing `{struct_ident}`.");
     let build_fn_doc = format!("Consumes the builder and constructs a validated `{struct_ident}`.");
 
+    let component_builder_extras = if let Some(comp_ident) = component_ident {
+        let into_node_doc =
+            format!("Builds `{struct_ident}` and wraps `{comp_ident}` into a `UiNode`.");
+        let into_desc_doc = format!(
+            "Builds `{struct_ident}` and wraps `{comp_ident}` into a `ComponentDescriptor`."
+        );
+        quote! {
+            #[doc = #into_node_doc]
+            #[inline]
+            #[must_use]
+            #vis fn into_node(self) -> ::nyrui_core::node::UiNode
+            where
+                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+            {
+                ::nyrui_core::node::UiNode::component_of::<#comp_ident #ty_generics>(self.build())
+            }
+
+            #[doc = #into_desc_doc]
+            #[inline]
+            #[must_use]
+            #vis fn into_descriptor(self) -> ::nyrui_core::node::ComponentDescriptor
+            where
+                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+            {
+                ::nyrui_core::node::ComponentDescriptor::of::<#comp_ident #ty_generics>(
+                    self.build(),
+                    ::nyrui_core::id::NodeKey::positional(0, 0),
+                )
+            }
+        }
+    } else {
+        quote!()
+    };
+
+    let props_eq_body = if use_struct_partial_eq {
+        quote! {
+            #[allow(dead_code)]
+            trait __NyruiPropsEqFallback {
+                #[inline]
+                fn __nyrui_props_eq(&self) -> bool {
+                    false
+                }
+            }
+            impl<__T: ?Sized> __NyruiPropsEqFallback for &__T {}
+
+            #[allow(dead_code)]
+            struct __NyruiPropsEqPair<'__a, __T: ?Sized>(&'__a __T, &'__a __T);
+            #[allow(dead_code)]
+            impl<__T: ::core::cmp::PartialEq + ?Sized> __NyruiPropsEqPair<'_, __T> {
+                #[inline]
+                fn __nyrui_props_eq(&self) -> bool {
+                    self.0 == self.1
+                }
+            }
+
+            let __pair = __NyruiPropsEqPair(self, other);
+            (&__pair).__nyrui_props_eq()
+        }
+    } else if fields.is_empty() {
+        quote! {
+            let _ = other;
+            true
+        }
+    } else {
+        let field_checks = fields.iter().map(|field| {
+            let ident = &field.ident;
+            quote! {
+                {
+                    let __pair = __NyruiPropsEqPair(&self.#ident, &other.#ident);
+                    (&__pair).__nyrui_props_eq()
+                }
+            }
+        });
+        quote! {
+            #[allow(dead_code)]
+            trait __NyruiPropsEqFallback {
+                #[inline]
+                fn __nyrui_props_eq(&self) -> bool {
+                    false
+                }
+            }
+            impl<__T: ?Sized> __NyruiPropsEqFallback for &__T {}
+
+            #[allow(dead_code)]
+            struct __NyruiPropsEqPair<'__a, __T: ?Sized>(&'__a __T, &'__a __T);
+            #[allow(dead_code)]
+            impl<__T: ::core::cmp::PartialEq + ?Sized> __NyruiPropsEqPair<'_, __T> {
+                #[inline]
+                fn __nyrui_props_eq(&self) -> bool {
+                    self.0 == self.1
+                }
+            }
+
+            true #(&& #field_checks)*
+        }
+    };
+
     let expanded = quote! {
         #unset_marker_def
 
@@ -467,6 +578,8 @@ pub fn expand_derive_props(input: DeriveInput) -> Result<TokenStream> {
             #vis fn build(self) -> #struct_ident #ty_generics {
                 #build_expr
             }
+
+            #component_builder_extras
         }
 
         #[automatically_derived]
@@ -476,27 +589,7 @@ pub fn expand_derive_props(input: DeriveInput) -> Result<TokenStream> {
         {
             #[inline]
             fn props_eq(&self, other: &Self) -> bool {
-                #[allow(dead_code)]
-                trait __NyruiPropsEqFallback {
-                    #[inline]
-                    fn __nyrui_props_eq(&self) -> bool {
-                        false
-                    }
-                }
-                impl<__T: ?Sized> __NyruiPropsEqFallback for &__T {}
-
-                #[allow(dead_code)]
-                struct __NyruiPropsEqPair<'__a, __T: ?Sized>(&'__a __T, &'__a __T);
-                #[allow(dead_code)]
-                impl<__T: ::core::cmp::PartialEq + ?Sized> __NyruiPropsEqPair<'_, __T> {
-                    #[inline]
-                    fn __nyrui_props_eq(&self) -> bool {
-                        self.0 == self.1
-                    }
-                }
-
-                let __pair = __NyruiPropsEqPair(self, other);
-                (&__pair).__nyrui_props_eq()
+                #props_eq_body
             }
         }
     };
