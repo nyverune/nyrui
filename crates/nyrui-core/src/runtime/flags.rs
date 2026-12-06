@@ -4,11 +4,13 @@ use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
 /// Bitflags representing node lifecycle, focus, and scheduling state in the arena.
 ///
-/// Implements the node flags defined in **RFC-0001 §6.2**:
+/// Implements the node flags defined in **RFC-0001 §6.2 and §9.1**:
 /// - [`NodeFlags::DIRTY`]: Node has pending state or prop mutations and needs to be re-rendered.
 /// - [`NodeFlags::MOUNTED`]: Node is currently attached to the active arena tree.
 /// - [`NodeFlags::FOCUSED`]: Node currently holds keyboard focus.
 /// - [`NodeFlags::FOCUSABLE`]: Node can participate in Tab / Shift+Tab keyboard focus traversal.
+/// - [`NodeFlags::DISABLED`]: Node (and its subtree) is disabled and excluded from focus traversal.
+/// - [`NodeFlags::FOCUS_GROUP`]: Node acts as a logical focus group boundary/fallback target.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Default)]
 pub struct NodeFlags(u8);
 
@@ -27,6 +29,22 @@ impl NodeFlags {
 
     /// Flag indicating that this node can receive keyboard focus.
     pub const FOCUSABLE: Self = Self(1 << 3);
+
+    /// Flag indicating that this node (and its subtree) is disabled and cannot receive focus.
+    pub const DISABLED: Self = Self(1 << 4);
+
+    /// Flag indicating that this node acts as a logical focus group container.
+    pub const FOCUS_GROUP: Self = Self(1 << 5);
+
+    /// Returns `true` if this node's flags allow receiving focus
+    /// (`MOUNTED` and `FOCUSABLE`, and not `DISABLED`).
+    #[inline]
+    #[must_use]
+    pub const fn is_focus_eligible(self) -> bool {
+        self.contains(Self::MOUNTED)
+            && self.contains(Self::FOCUSABLE)
+            && !self.contains(Self::DISABLED)
+    }
 
     /// Returns an empty set of flags.
     #[inline]
@@ -177,5 +195,22 @@ mod tests {
         assert_eq!(assigned, NodeFlags::MOUNTED);
         assigned &= NodeFlags::FOCUSABLE;
         assert_eq!(assigned, NodeFlags::empty());
+    }
+
+    #[test]
+    fn focus_eligibility_and_disabled_group_flags() {
+        let mut flags = NodeFlags::MOUNTED | NodeFlags::FOCUSABLE;
+        assert!(flags.is_focus_eligible());
+
+        flags.insert(NodeFlags::DISABLED);
+        assert!(!flags.is_focus_eligible());
+
+        flags.remove(NodeFlags::DISABLED);
+        flags.insert(NodeFlags::FOCUS_GROUP);
+        assert!(flags.contains(NodeFlags::FOCUS_GROUP));
+        assert!(flags.is_focus_eligible());
+
+        flags.remove(NodeFlags::MOUNTED);
+        assert!(!flags.is_focus_eligible());
     }
 }

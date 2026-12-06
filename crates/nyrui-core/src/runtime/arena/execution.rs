@@ -147,6 +147,22 @@ impl Arena {
         })
     }
 
+    /// Invokes the `on_focus` lifecycle hook using Take-and-Restore (**RFC-0001 §6.1 & §9.1**).
+    pub fn on_focus(&mut self, id: NodeId, invalidated: &Cell<bool>) -> Result<(), ArenaError> {
+        self.with_instance_mut(id, |instance, arena| {
+            let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
+            instance.on_focus(&mut ctx);
+        })
+    }
+
+    /// Invokes the `on_blur` lifecycle hook using Take-and-Restore (**RFC-0001 §6.1 & §9.1**).
+    pub fn on_blur(&mut self, id: NodeId, invalidated: &Cell<bool>) -> Result<(), ArenaError> {
+        self.with_instance_mut(id, |instance, arena| {
+            let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
+            instance.on_blur(&mut ctx);
+        })
+    }
+
     /// Invokes the `on_resize` lifecycle hook using Take-and-Restore when a node's
     /// allocated layout [`Rect`] changes (**RFC-0001 §10.1**).
     pub fn on_resize(

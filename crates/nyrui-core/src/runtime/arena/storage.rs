@@ -202,6 +202,48 @@ impl Arena {
         self.get(id).map(|node| node.rect)
     }
 
+    /// Marks whether node `id` can participate in focus traversal ([`NodeFlags::FOCUSABLE`](crate::runtime::NodeFlags::FOCUSABLE)).
+    #[inline]
+    pub fn set_focusable(&mut self, id: NodeId, focusable: bool) {
+        if let Some(node) = self.get_mut(id) {
+            node.flags
+                .set(crate::runtime::flags::NodeFlags::FOCUSABLE, focusable);
+        }
+    }
+
+    /// Marks whether node `id` (and its subtree) is disabled ([`NodeFlags::DISABLED`](crate::runtime::NodeFlags::DISABLED)).
+    #[inline]
+    pub fn set_disabled(&mut self, id: NodeId, disabled: bool) {
+        if let Some(node) = self.get_mut(id) {
+            node.flags
+                .set(crate::runtime::flags::NodeFlags::DISABLED, disabled);
+        }
+    }
+
+    /// Marks whether node `id` acts as a logical focus group ([`NodeFlags::FOCUS_GROUP`](crate::runtime::NodeFlags::FOCUS_GROUP)).
+    #[inline]
+    pub fn set_focus_group(&mut self, id: NodeId, focus_group: bool) {
+        if let Some(node) = self.get_mut(id) {
+            node.flags
+                .set(crate::runtime::flags::NodeFlags::FOCUS_GROUP, focus_group);
+        }
+    }
+
+    /// Sets the explicit `tab_index` priority for node `id` (**RFC-0001 §9.1**).
+    #[inline]
+    pub fn set_tab_index(&mut self, id: NodeId, tab_index: i16) {
+        if let Some(node) = self.get_mut(id) {
+            node.tab_index = tab_index;
+        }
+    }
+
+    /// Returns the `tab_index` of node `id`, if currently mounted.
+    #[inline]
+    #[must_use]
+    pub fn tab_index(&self, id: NodeId) -> Option<i16> {
+        self.get(id).map(|node| node.tab_index)
+    }
+
     /// Attaches a typed context value to the node with the matching [`NodeId`].
     pub fn provide_context<T: Clone + 'static>(&self, id: NodeId, value: T) {
         if let Some(node) = self.get(id) {

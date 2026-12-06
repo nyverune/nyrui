@@ -12,6 +12,7 @@ use super::task::TaskTracker;
 use crate::events::{
     DispatchResult, EventDispatcher, OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
 };
+use crate::focus::{FocusContext, FocusDirection, FocusError, FocusManager, FocusTransition};
 use crate::id::NodeId;
 use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
 use crate::node::component::ComponentDescriptor;
@@ -44,6 +45,8 @@ pub struct Runtime {
     pub task_tracker: TaskTracker,
     /// 3-phase Capture / Target / Bubble event dispatcher (**RFC-0001 §8.1**).
     pub events: EventDispatcher,
+    /// Focus stack and keyboard Tab traversal manager (**RFC-0001 §9.1**).
+    pub focus: FocusManager,
 }
 
 impl Default for Runtime {
@@ -70,6 +73,7 @@ impl Runtime {
         let scheduler = Scheduler::new();
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
+        let focus = FocusManager::new();
 
         Self {
             arena,
@@ -81,6 +85,7 @@ impl Runtime {
             ui_receiver,
             task_tracker,
             events,
+            focus,
         }
     }
 
@@ -100,6 +105,7 @@ impl Runtime {
         let scheduler = Scheduler::with_capacity(capacity);
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
+        let focus = FocusManager::new();
 
         Self {
             arena,
@@ -111,14 +117,19 @@ impl Runtime {
             ui_receiver,
             task_tracker,
             events,
+            focus,
         }
     }
 
     /// Mounts a root component into the arena at depth 0, executing initial lifecycle and render passes.
     ///
+    /// Also binds the root to the base [`FocusContext`] layer and collects initial focusable nodes.
     /// Returns the allocated [`NodeId`] of the mounted root instance.
     pub fn mount_root(&mut self, descriptor: ComponentDescriptor) -> NodeId {
-        mount_node(&mut self.arena, None, 0, descriptor, &self.dirty_cell)
+        let root_id = mount_node(&mut self.arena, None, 0, descriptor, &self.dirty_cell);
+        self.focus.set_base_root(Some(root_id));
+        self.focus.rebuild_focusables(&self.arena);
+        root_id
     }
 
     /// Executes the Phase 4 top-down Layout Pass (**RFC-0001 §4.2 & §10.1**) for the subtree
@@ -211,7 +222,9 @@ impl Runtime {
         Some(self.dispatch_event(root, focused, overlays, &ui_event))
     }
 
-    /// Drains pending action messages and flushes all dirty nodes in top-down depth order.
+    /// Drains pending action messages, flushes all dirty nodes in top-down depth order,
+    /// and synchronizes the [`FocusManager`] (evacuating focus if the focused node was
+    /// unmounted or disabled during reconciliation).
     ///
     /// Returns the total number of components rendered during this flush pass.
     pub fn flush(&mut self) -> usize {
@@ -221,8 +234,96 @@ impl Runtime {
         let _ = self
             .message_queue
             .process_messages(&mut self.arena, &self.dirty_cell);
-        self.scheduler
-            .flush(&mut self.arena, &self.reactive_graph, &self.dirty_cell)
+        let rendered =
+            self.scheduler
+                .flush(&mut self.arena, &self.reactive_graph, &self.dirty_cell);
+        let transition = self.focus.sync(&mut self.arena, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        rendered
+    }
+
+    /// Returns the currently focused [`NodeId`] in the active [`FocusContext`], if any.
+    #[inline]
+    #[must_use]
+    pub fn active_focus(&self) -> Option<NodeId> {
+        self.focus.active_focus()
+    }
+
+    /// Moves focus explicitly to `target`, firing `on_blur` / `on_focus` lifecycle hooks
+    /// and scheduling any invalidated nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FocusError`] if `target` is unmounted, disabled, not focusable, or
+    /// outside the active [`FocusContext`] root.
+    pub fn focus_node(&mut self, target: NodeId) -> Result<FocusTransition, FocusError> {
+        let transition = self
+            .focus
+            .focus(&mut self.arena, target, &self.dirty_cell)?;
+        self.enqueue_focus_dirty(transition);
+        Ok(transition)
+    }
+
+    /// Clears active keyboard focus on the top [`FocusContext`], firing `on_blur`.
+    pub fn blur_focus(&mut self) -> FocusTransition {
+        let transition = self.focus.blur(&mut self.arena, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        transition
+    }
+
+    /// Advances keyboard focus cyclically in `direction` (`Tab` / `Shift+Tab`).
+    pub fn traverse_focus(&mut self, direction: FocusDirection) -> FocusTransition {
+        let transition = self
+            .focus
+            .traverse(&mut self.arena, direction, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        transition
+    }
+
+    /// Advances focus to the next focusable node (`Tab`), wrapping cyclically.
+    pub fn focus_next(&mut self) -> FocusTransition {
+        let transition = self.focus.focus_next(&mut self.arena, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        transition
+    }
+
+    /// Moves focus to the previous focusable node (`Shift+Tab`), wrapping cyclically.
+    pub fn focus_prev(&mut self) -> FocusTransition {
+        let transition = self.focus.focus_prev(&mut self.arena, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        transition
+    }
+
+    /// Pushes a new [`FocusContext`] layer onto the focus stack (e.g. for a modal overlay).
+    pub fn push_focus_context(&mut self, root: Option<NodeId>) -> FocusTransition {
+        let transition = self
+            .focus
+            .push_context(&mut self.arena, root, &self.dirty_cell);
+        self.enqueue_focus_dirty(transition);
+        transition
+    }
+
+    /// Pops the top [`FocusContext`] layer and restores focus to the underlying layer.
+    pub fn pop_focus_context(&mut self) -> Option<(FocusContext, FocusTransition)> {
+        let (popped, transition) = self.focus.pop_context(&mut self.arena, &self.dirty_cell)?;
+        self.enqueue_focus_dirty(transition);
+        Some((popped, transition))
+    }
+
+    /// Enqueues nodes dirtied by `on_blur` or `on_focus` lifecycle hooks into the scheduler.
+    fn enqueue_focus_dirty(&mut self, transition: FocusTransition) {
+        for id in [transition.previous, transition.current]
+            .into_iter()
+            .flatten()
+        {
+            if self
+                .arena
+                .get(id)
+                .is_some_and(|node| node.flags.contains(NodeFlags::DIRTY))
+            {
+                self.scheduler.enqueue(&self.arena, id);
+            }
+        }
     }
 
     /// Drains and processes all currently pending cross-thread background messages.
@@ -308,6 +409,8 @@ impl fmt::Debug for Runtime {
             .field("arena_len", &self.arena.len())
             .field("scheduler_len", &self.scheduler.len())
             .field("message_queue_len", &self.message_queue.len())
+            .field("active_focus", &self.focus.active_focus())
+            .field("focus_depth", &self.focus.depth())
             .field("dirty", &self.is_dirty())
             .finish()
     }

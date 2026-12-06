@@ -2,6 +2,7 @@
 
 use crate::component::Component;
 use crate::component::context::ComponentContext;
+use crate::focus::FocusOptions;
 use crate::id::NodeKey;
 use crate::layout::{LayoutKind, LayoutNode};
 use crate::node::UiNode;
@@ -37,6 +38,8 @@ pub struct ComponentDescriptor {
     pub layout: Option<LayoutKind>,
     /// Inline declarative children for layout primitives (bypassing `Component::render`).
     pub inline_children: Option<Vec<UiNode>>,
+    /// Declarative focus configuration applied on mount and reconciliation (**RFC-0001 §9.1**).
+    pub focus: FocusOptions,
 }
 
 impl ComponentDescriptor {
@@ -57,6 +60,7 @@ impl ComponentDescriptor {
             constraint: None,
             layout: None,
             inline_children: None,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -83,6 +87,7 @@ impl ComponentDescriptor {
             constraint: None,
             layout: None,
             inline_children: None,
+            focus: FocusOptions::new(),
         }
     }
 
@@ -99,6 +104,7 @@ impl ComponentDescriptor {
             constraint: node.constraint,
             layout: Some(node.kind),
             inline_children: Some(node.children.into_vec()),
+            focus: node.focus,
         }
     }
 
@@ -135,6 +141,46 @@ impl ComponentDescriptor {
         self
     }
 
+    /// Marks whether this node can receive keyboard focus ([`NodeFlags::FOCUSABLE`](crate::runtime::NodeFlags::FOCUSABLE)).
+    #[inline]
+    #[must_use]
+    pub const fn with_focusable(mut self, focusable: bool) -> Self {
+        self.focus = self.focus.with_focusable(focusable);
+        self
+    }
+
+    /// Marks whether this node (and its subtree) is disabled ([`NodeFlags::DISABLED`](crate::runtime::NodeFlags::DISABLED)).
+    #[inline]
+    #[must_use]
+    pub const fn with_disabled(mut self, disabled: bool) -> Self {
+        self.focus = self.focus.with_disabled(disabled);
+        self
+    }
+
+    /// Marks whether this node acts as a focus group ([`NodeFlags::FOCUS_GROUP`](crate::runtime::NodeFlags::FOCUS_GROUP)).
+    #[inline]
+    #[must_use]
+    pub const fn with_focus_group(mut self, focus_group: bool) -> Self {
+        self.focus = self.focus.with_focus_group(focus_group);
+        self
+    }
+
+    /// Sets the explicit `tab_index` priority for keyboard Tab traversal (**RFC-0001 §9.1**).
+    #[inline]
+    #[must_use]
+    pub const fn with_tab_index(mut self, tab_index: i16) -> Self {
+        self.focus = self.focus.with_tab_index(tab_index);
+        self
+    }
+
+    /// Applies a [`FocusOptions`] bundle directly to this descriptor.
+    #[inline]
+    #[must_use]
+    pub const fn with_focus_options(mut self, focus: FocusOptions) -> Self {
+        self.focus = focus;
+        self
+    }
+
     /// Downcasts a reference to the inner props if the requested type matches.
     #[inline]
     #[must_use]
@@ -151,6 +197,7 @@ impl fmt::Debug for ComponentDescriptor {
             .field("key", &self.key)
             .field("constraint", &self.constraint)
             .field("layout", &self.layout)
+            .field("focus", &self.focus)
             .field("has_factory", &self.factory.is_some())
             .field(
                 "inline_children_len",

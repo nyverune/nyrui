@@ -206,6 +206,16 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
         self.invalidated.is_some_and(|c| c.get())
     }
 
+    /// Returns `true` if this component instance currently holds keyboard focus
+    /// ([`NodeFlags::FOCUSED`](crate::runtime::NodeFlags::FOCUSED)).
+    #[inline]
+    #[must_use]
+    pub fn is_focused(&self) -> bool {
+        self.arena
+            .and_then(|arena| arena.get(self.node_id))
+            .is_some_and(crate::runtime::InstanceNode::is_focused)
+    }
+
     /// Attaches a typed context value to this component's instance node.
     ///
     /// The context is accessible to this component and all its descendants via
@@ -504,6 +514,16 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
     #[must_use]
     pub fn is_invalidated(&self) -> bool {
         self.invalidated.is_some_and(|c| c.get())
+    }
+
+    /// Returns `true` if this component instance currently holds keyboard focus
+    /// ([`NodeFlags::FOCUSED`](crate::runtime::NodeFlags::FOCUSED)).
+    #[inline]
+    #[must_use]
+    pub fn is_focused(&self) -> bool {
+        self.arena
+            .and_then(|arena| arena.get(self.node_id))
+            .is_some_and(crate::runtime::InstanceNode::is_focused)
     }
 
     /// Attaches a typed context value to this component's instance node.
