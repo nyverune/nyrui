@@ -165,6 +165,14 @@ impl ComponentDescriptor {
         self
     }
 
+    /// Marks whether this node is actively editing text ([`NodeFlags::TEXT_INPUT`](crate::runtime::NodeFlags::TEXT_INPUT)).
+    #[inline]
+    #[must_use]
+    pub const fn with_text_input(mut self, text_input: bool) -> Self {
+        self.focus = self.focus.with_text_input(text_input);
+        self
+    }
+
     /// Sets the explicit `tab_index` priority for keyboard Tab traversal (**RFC-0001 §9.1**).
     #[inline]
     #[must_use]

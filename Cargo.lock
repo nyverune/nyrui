@@ -247,6 +247,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "m3_interactive_split_counter"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "nyrui-core",
+ "ratatui",
+]
+
+[[package]]
 name = "mio"
 version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

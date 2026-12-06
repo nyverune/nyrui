@@ -17,6 +17,8 @@ pub struct FocusOptions {
     pub disabled: Option<bool>,
     /// Whether the node acts as a focus group fallback boundary ([`NodeFlags::FOCUS_GROUP`]).
     pub focus_group: Option<bool>,
+    /// Whether the node is actively editing text ([`NodeFlags::TEXT_INPUT`]).
+    pub text_input: Option<bool>,
     /// Explicit Tab traversal priority (lower values visited first; default `0`).
     pub tab_index: Option<i16>,
 }
@@ -30,6 +32,7 @@ impl FocusOptions {
             focusable: None,
             disabled: None,
             focus_group: None,
+            text_input: None,
             tab_index: None,
         }
     }
@@ -41,6 +44,7 @@ impl FocusOptions {
         self.focusable.is_none()
             && self.disabled.is_none()
             && self.focus_group.is_none()
+            && self.text_input.is_none()
             && self.tab_index.is_none()
     }
 
@@ -68,6 +72,14 @@ impl FocusOptions {
         self
     }
 
+    /// Sets whether the node is actively editing text ([`NodeFlags::TEXT_INPUT`]).
+    #[inline]
+    #[must_use]
+    pub const fn with_text_input(mut self, text_input: bool) -> Self {
+        self.text_input = Some(text_input);
+        self
+    }
+
     /// Sets the explicit `tab_index` priority.
     #[inline]
     #[must_use]
@@ -87,6 +99,9 @@ impl FocusOptions {
         }
         if let Some(focus_group) = self.focus_group {
             node.flags.set(NodeFlags::FOCUS_GROUP, focus_group);
+        }
+        if let Some(text_input) = self.text_input {
+            node.flags.set(NodeFlags::TEXT_INPUT, text_input);
         }
         if let Some(tab_index) = self.tab_index {
             node.tab_index = tab_index;

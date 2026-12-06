@@ -186,6 +186,13 @@ impl InstanceNode {
         self.flags.contains(NodeFlags::FOCUS_GROUP)
     }
 
+    /// Returns `true` if this node is actively editing text ([`NodeFlags::TEXT_INPUT`]).
+    #[inline]
+    #[must_use]
+    pub const fn is_text_input(&self) -> bool {
+        self.flags.contains(NodeFlags::TEXT_INPUT)
+    }
+
     /// Returns `true` if this node's local flags permit focus (`MOUNTED | FOCUSABLE` and not `DISABLED`).
     #[inline]
     #[must_use]

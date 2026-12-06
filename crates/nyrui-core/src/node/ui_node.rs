@@ -218,6 +218,31 @@ impl UiNode {
         self
     }
 
+    /// Marks whether this node is actively editing text
+    /// ([`NodeFlags::TEXT_INPUT`](crate::runtime::NodeFlags::TEXT_INPUT)).
+    #[inline]
+    #[must_use]
+    pub fn text_input(mut self, text_input: bool) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.focus.text_input = Some(text_input);
+            }
+            UiNode::Text(text) => {
+                text.focus.text_input = Some(text_input);
+            }
+            UiNode::Layout(layout) => {
+                layout.focus.text_input = Some(text_input);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).text_input(text_input);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
     /// Sets the explicit `tab_index` priority for cyclic `Tab` / `Shift+Tab` traversal
     /// (**RFC-0001 §9.1**).
     #[inline]
