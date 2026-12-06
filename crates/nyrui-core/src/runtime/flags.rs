@@ -11,6 +11,8 @@ use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 /// - [`NodeFlags::FOCUSABLE`]: Node can participate in Tab / Shift+Tab keyboard focus traversal.
 /// - [`NodeFlags::DISABLED`]: Node (and its subtree) is disabled and excluded from focus traversal.
 /// - [`NodeFlags::FOCUS_GROUP`]: Node acts as a logical focus group boundary/fallback target.
+/// - [`NodeFlags::TEXT_INPUT`]: Node is actively editing text, suppressing unmodified printable
+///   single-character keybindings in ancestor `View`/`Global` scopes (**RFC-0001 §8.3**).
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Default)]
 pub struct NodeFlags(u8);
 
@@ -35,6 +37,11 @@ impl NodeFlags {
 
     /// Flag indicating that this node acts as a logical focus group container.
     pub const FOCUS_GROUP: Self = Self(1 << 5);
+
+    /// Flag indicating that this node is actively editing text (e.g. `TextInput` or `TextArea`),
+    /// suppressing unmodified printable single-character keybindings in ancestor `View`/`Global`
+    /// scopes (**RFC-0001 §8.3**).
+    pub const TEXT_INPUT: Self = Self(1 << 6);
 
     /// Returns `true` if this node's flags allow receiving focus
     /// (`MOUNTED` and `FOCUSABLE`, and not `DISABLED`).

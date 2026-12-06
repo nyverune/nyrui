@@ -229,6 +229,15 @@ impl Arena {
         }
     }
 
+    /// Marks whether node `id` is actively editing text ([`NodeFlags::TEXT_INPUT`](crate::runtime::NodeFlags::TEXT_INPUT)).
+    #[inline]
+    pub fn set_text_input(&mut self, id: NodeId, editing: bool) {
+        if let Some(node) = self.get_mut(id) {
+            node.flags
+                .set(crate::runtime::flags::NodeFlags::TEXT_INPUT, editing);
+        }
+    }
+
     /// Sets the explicit `tab_index` priority for node `id` (**RFC-0001 §9.1**).
     #[inline]
     pub fn set_tab_index(&mut self, id: NodeId, tab_index: i16) {

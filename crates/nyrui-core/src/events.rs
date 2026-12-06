@@ -11,9 +11,12 @@
 //!   z-order, `ScrollArea` viewport clipping, and modal backdrops.
 //! - [`resolve_event_target`]: Resolves the event target [`NodeId`](crate::id::NodeId) from
 //!   focus state, overlays, or mouse coordinates.
+//! - [`Keymap`], [`KeyChord`], & [`KeyScope`]: Centralized contextual keybinding registry with
+//!   chord parsing and automatic text-input suppression (**RFC-0001 §8.3**).
 
 pub mod dispatcher;
 pub mod hit_test;
+pub mod keymap;
 pub mod types;
 
 pub use crossterm::event::{
@@ -25,6 +28,7 @@ pub use hit_test::{
     ancestor_path, find_focused_node, hit_test, hit_test_with_overlays, rect_contains_point,
     resolve_event_target,
 };
+pub use keymap::{ChordParseError, KeyChord, KeyResolveContext, KeyScope, Keymap, is_editing_text};
 pub use types::{
     DispatchResult, EventContext, EventListener, EventPhase, EventPropagation, OverlayLayer,
     UiEvent,
