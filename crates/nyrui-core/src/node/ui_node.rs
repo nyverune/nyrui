@@ -143,6 +143,106 @@ impl UiNode {
         self
     }
 
+    /// Marks whether this node participates in keyboard focus traversal
+    /// ([`NodeFlags::FOCUSABLE`](crate::runtime::NodeFlags::FOCUSABLE)).
+    #[inline]
+    #[must_use]
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.focus.focusable = Some(focusable);
+            }
+            UiNode::Text(text) => {
+                text.focus.focusable = Some(focusable);
+            }
+            UiNode::Layout(layout) => {
+                layout.focus.focusable = Some(focusable);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).focusable(focusable);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
+    /// Marks whether this node (and its subtree) is disabled
+    /// ([`NodeFlags::DISABLED`](crate::runtime::NodeFlags::DISABLED)).
+    #[inline]
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.focus.disabled = Some(disabled);
+            }
+            UiNode::Text(text) => {
+                text.focus.disabled = Some(disabled);
+            }
+            UiNode::Layout(layout) => {
+                layout.focus.disabled = Some(disabled);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).disabled(disabled);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
+    /// Marks whether this node acts as a focus group fallback boundary
+    /// ([`NodeFlags::FOCUS_GROUP`](crate::runtime::NodeFlags::FOCUS_GROUP)).
+    #[inline]
+    #[must_use]
+    pub fn focus_group(mut self, focus_group: bool) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.focus.focus_group = Some(focus_group);
+            }
+            UiNode::Text(text) => {
+                text.focus.focus_group = Some(focus_group);
+            }
+            UiNode::Layout(layout) => {
+                layout.focus.focus_group = Some(focus_group);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).focus_group(focus_group);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
+    /// Sets the explicit `tab_index` priority for cyclic `Tab` / `Shift+Tab` traversal
+    /// (**RFC-0001 §9.1**).
+    #[inline]
+    #[must_use]
+    pub fn tab_index(mut self, tab_index: i16) -> Self {
+        match &mut self {
+            UiNode::Component(desc) => {
+                desc.focus.tab_index = Some(tab_index);
+            }
+            UiNode::Text(text) => {
+                text.focus.tab_index = Some(tab_index);
+            }
+            UiNode::Layout(layout) => {
+                layout.focus.tab_index = Some(tab_index);
+            }
+            UiNode::Fragment(children) => {
+                if let Some(first) = children.first_mut() {
+                    *first = std::mem::replace(first, UiNode::Empty).tab_index(tab_index);
+                }
+            }
+            UiNode::Empty => {}
+        }
+        self
+    }
+
     /// Returns a reference to the node's [`NodeKey`], if applicable.
     #[inline]
     #[must_use]

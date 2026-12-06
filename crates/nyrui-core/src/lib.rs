@@ -5,6 +5,7 @@
 
 pub mod callback;
 pub mod component;
+pub mod focus;
 pub mod id;
 pub mod layout;
 pub mod node;
@@ -15,6 +16,10 @@ pub mod runtime;
 
 pub use callback::Callback;
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
+pub use focus::{
+    FocusContext, FocusDirection, FocusError, FocusManager, FocusOptions, FocusTransition,
+    collect_focusables, is_in_subtree, is_node_focusable,
+};
 pub use id::{Key, NodeId, NodeKey};
 pub use layout::{
     Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex, Grid,

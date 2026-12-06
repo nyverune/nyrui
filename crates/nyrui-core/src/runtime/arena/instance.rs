@@ -39,6 +39,11 @@ pub struct InstanceNode {
     pub constraint: Option<Constraint>,
     /// Status, focus, and dirty flags.
     pub flags: NodeFlags,
+    /// Explicit keyboard Tab traversal order priority (**RFC-0001 §9.1**).
+    ///
+    /// Nodes are visited in ascending `tab_index` order, with ties broken by
+    /// pre-order tree traversal. Defaults to `0`.
+    pub tab_index: i16,
     /// Active signal subscriptions registered during rendering passes.
     pub subscriptions: SmallVec<[SignalId; 4]>,
     /// Type-erased component instance.
@@ -73,6 +78,7 @@ impl InstanceNode {
             layout: None,
             constraint: None,
             flags: NodeFlags::DIRTY,
+            tab_index: 0,
             subscriptions: SmallVec::new(),
             instance: Some(Box::new(ComponentInstance::new(component, props))),
             contexts: RefCell::new(HashMap::new()),
@@ -101,6 +107,7 @@ impl InstanceNode {
             layout: None,
             constraint: None,
             flags: NodeFlags::DIRTY,
+            tab_index: 0,
             subscriptions: SmallVec::new(),
             instance: Some(instance),
             contexts: RefCell::new(HashMap::new()),
@@ -128,6 +135,7 @@ impl InstanceNode {
             layout: None,
             constraint: None,
             flags: NodeFlags::DIRTY | NodeFlags::MOUNTED,
+            tab_index: 0,
             subscriptions: SmallVec::new(),
             instance: None,
             contexts: RefCell::new(HashMap::new()),
@@ -149,6 +157,41 @@ impl InstanceNode {
             .get(&TypeId::of::<T>())
             .and_then(|boxed| boxed.downcast_ref::<T>().cloned())
     }
+
+    /// Returns `true` if this node is marked [`NodeFlags::FOCUSABLE`].
+    #[inline]
+    #[must_use]
+    pub const fn is_focusable(&self) -> bool {
+        self.flags.contains(NodeFlags::FOCUSABLE)
+    }
+
+    /// Returns `true` if this node currently holds keyboard focus ([`NodeFlags::FOCUSED`]).
+    #[inline]
+    #[must_use]
+    pub const fn is_focused(&self) -> bool {
+        self.flags.contains(NodeFlags::FOCUSED)
+    }
+
+    /// Returns `true` if this node is marked [`NodeFlags::DISABLED`].
+    #[inline]
+    #[must_use]
+    pub const fn is_disabled(&self) -> bool {
+        self.flags.contains(NodeFlags::DISABLED)
+    }
+
+    /// Returns `true` if this node is marked [`NodeFlags::FOCUS_GROUP`].
+    #[inline]
+    #[must_use]
+    pub const fn is_focus_group(&self) -> bool {
+        self.flags.contains(NodeFlags::FOCUS_GROUP)
+    }
+
+    /// Returns `true` if this node's local flags permit focus (`MOUNTED | FOCUSABLE` and not `DISABLED`).
+    #[inline]
+    #[must_use]
+    pub const fn can_focus(&self) -> bool {
+        self.flags.is_focus_eligible()
+    }
 }
 
 impl fmt::Debug for InstanceNode {
@@ -164,6 +207,7 @@ impl fmt::Debug for InstanceNode {
             .field("layout", &self.layout)
             .field("constraint", &self.constraint)
             .field("flags", &self.flags)
+            .field("tab_index", &self.tab_index)
             .field("subscriptions", &self.subscriptions)
             .field("has_instance", &self.instance.is_some())
             .field("contexts_len", &self.contexts.borrow().len())

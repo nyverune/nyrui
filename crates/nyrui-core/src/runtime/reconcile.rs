@@ -351,9 +351,10 @@ fn update_matched_child(
     newly_mounted_out: &mut Vec<NodeId>,
     unmounted_out: &mut Vec<NodeId>,
 ) {
-    // Update constraint and (for stateless layout primitives) layout configuration.
+    // Update constraint, focus metadata, and (for stateless layout primitives) layout configuration.
     let has_instance = if let Some(node) = arena.get_mut(node_id) {
         node.constraint = new_desc.constraint;
+        new_desc.focus.apply_to(node);
         if node.instance.is_none() {
             node.layout = new_desc.layout;
             false
@@ -424,11 +425,13 @@ pub fn mount_node(
     let constraint = descriptor.constraint;
     let layout = descriptor.layout;
     let inline_children = descriptor.inline_children;
+    let focus = descriptor.focus;
 
     let node_id = arena.allocate(|id| {
         let mut node = InstanceNode::placeholder(id, parent_id, depth, key, type_id);
         node.constraint = constraint;
         node.layout = layout;
+        focus.apply_to(&mut node);
         node
     });
 
@@ -504,7 +507,18 @@ pub fn unmount_subtree(arena: &mut Arena, root_id: NodeId, dirty_cell: &Cell<boo
         unmount_subtree(arena, child_id, dirty_cell);
     }
 
-    // 2. Invoke on_unmount lifecycle hook
+    // 2. If this node currently holds focus, clear FOCUSED and invoke on_blur before unmounting
+    let is_focused = arena
+        .get(root_id)
+        .is_some_and(|node| node.flags.contains(NodeFlags::FOCUSED));
+    if is_focused {
+        if let Some(node) = arena.get_mut(root_id) {
+            node.flags.remove(NodeFlags::FOCUSED);
+        }
+        let _ = arena.on_blur(root_id, dirty_cell);
+    }
+
+    // 3. Invoke on_unmount lifecycle hook
     let _ = arena.on_unmount(root_id, dirty_cell);
 
     // 3. Cancel scoped tasks attached to this node

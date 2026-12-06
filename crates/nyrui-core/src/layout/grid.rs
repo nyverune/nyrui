@@ -387,6 +387,7 @@ impl Grid {
             constraint: self.constraint,
             key: self.key,
             children: self.children,
+            focus: crate::focus::FocusOptions::new(),
         }
     }
 
