@@ -5,6 +5,7 @@
 
 pub mod callback;
 pub mod component;
+pub mod events;
 pub mod id;
 pub mod layout;
 pub mod node;
@@ -15,6 +16,12 @@ pub mod runtime;
 
 pub use callback::Callback;
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
+pub use events::{
+    DispatchResult, EventContext, EventDispatcher, EventListener, EventPhase, EventPropagation,
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind, OverlayLayer, UiEvent, ancestor_path, dispatch_event, find_focused_node,
+    hit_test, hit_test_with_overlays, rect_contains_point, resolve_event_target,
+};
 pub use id::{Key, NodeId, NodeKey};
 pub use layout::{
     Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex, Grid,

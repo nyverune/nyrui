@@ -1,6 +1,7 @@
 //! Type-erased component wrappers and blanket adapters.
 
 use crate::component::{Component, ComponentContext, RenderContext, ShouldRender};
+use crate::events::{EventPhase, EventPropagation, UiEvent};
 use crate::node::UiNode;
 use crate::props::Props;
 
@@ -65,6 +66,26 @@ pub trait ErasedComponent: fmt::Debug {
 
     /// Lifecycle hook: component's allocated layout [`Rect`] changed.
     fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>);
+
+    /// Event hook: Capture-phase (`root -> parent`) event inspection (**RFC-0001 §8.1**).
+    fn on_event_capture(
+        &mut self,
+        _event: &UiEvent,
+        _ctx: &mut ComponentContext<()>,
+    ) -> EventPropagation {
+        EventPropagation::Continue
+    }
+
+    /// Event hook: Target and Bubble-phase (`target -> parent -> root`) event handling
+    /// (**RFC-0001 §8.1**).
+    fn on_event(
+        &mut self,
+        _event: &UiEvent,
+        _phase: EventPhase,
+        _ctx: &mut ComponentContext<()>,
+    ) -> EventPropagation {
+        EventPropagation::Continue
+    }
 
     /// Phase 5 draw pass hook: renders primitive visual output into `frame` at `area`.
     fn draw_erased(&self, _frame: &mut ratatui::Frame<'_>, _area: Rect) {}
@@ -189,6 +210,27 @@ impl<C: Component> ErasedComponent for ComponentInstance<C> {
     fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>) {
         let mut typed_ctx = ctx.rebind::<C>();
         self.component.on_resize(old_rect, new_rect, &mut typed_ctx);
+    }
+
+    #[inline]
+    fn on_event_capture(
+        &mut self,
+        event: &UiEvent,
+        ctx: &mut ComponentContext<()>,
+    ) -> EventPropagation {
+        let mut typed_ctx = ctx.rebind::<C>();
+        self.component.on_event_capture(event, &mut typed_ctx)
+    }
+
+    #[inline]
+    fn on_event(
+        &mut self,
+        event: &UiEvent,
+        phase: EventPhase,
+        ctx: &mut ComponentContext<()>,
+    ) -> EventPropagation {
+        let mut typed_ctx = ctx.rebind::<C>();
+        self.component.on_event(event, phase, &mut typed_ctx)
     }
 
     #[inline]

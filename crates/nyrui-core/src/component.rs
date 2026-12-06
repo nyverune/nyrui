@@ -12,6 +12,7 @@ pub mod should_render;
 pub use context::{ComponentContext, RenderContext};
 pub use should_render::ShouldRender;
 
+use crate::events::{EventPhase, EventPropagation, UiEvent};
 use crate::node::UiNode;
 use crate::props::Props;
 
@@ -83,6 +84,31 @@ pub trait Component: 'static + Sized {
     /// Lifecycle hook called when the component's allocated layout [`Rect`] changes
     /// during the Phase 4 Layout Pass (**RFC-0001 §10.1**).
     fn on_resize(&mut self, _old_rect: Rect, _new_rect: Rect, _ctx: &mut ComponentContext<Self>) {}
+
+    /// Event hook invoked during the Capture phase (`root -> parent`) before the event
+    /// reaches its target (**RFC-0001 §8.1**).
+    ///
+    /// Return [`EventPropagation::Stop`] to intercept and consume the event early.
+    fn on_event_capture(
+        &mut self,
+        _event: &UiEvent,
+        _ctx: &mut ComponentContext<Self>,
+    ) -> EventPropagation {
+        EventPropagation::Continue
+    }
+
+    /// Event hook invoked during the Target (`target`) and Bubble (`parent -> root`) phases
+    /// (**RFC-0001 §8.1**).
+    ///
+    /// Return [`EventPropagation::Stop`] to consume the event and prevent further bubbling.
+    fn on_event(
+        &mut self,
+        _event: &UiEvent,
+        _phase: EventPhase,
+        _ctx: &mut ComponentContext<Self>,
+    ) -> EventPropagation {
+        EventPropagation::Continue
+    }
 
     /// Draws primitive visual output directly into the Ratatui [`Frame`](ratatui::Frame)
     /// during the Phase 5 Terminal Draw Pass (**RFC-0001 §4.2**).
