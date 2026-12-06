@@ -31,8 +31,10 @@ pub use reactivity::{
     SignalError, SignalId,
 };
 pub use renderer::{
-    DrawResult, RatatuiRenderer, TerminalGuard, TerminalGuardConfig, buffer_to_string,
-    install_panic_hook, is_panic_hook_installed,
+    CanvasDraw, CanvasDrawComponent, CanvasDrawFn, CanvasDrawProps, DrawResult, NativeWidget,
+    NativeWidgetComponent, NativeWidgetProps, NativeWidgetRefComponent, RatatuiRenderer,
+    TerminalGuard, TerminalGuardConfig, buffer_to_string, install_panic_hook,
+    is_panic_hook_installed,
 };
 pub use runtime::{
     Arena, ArenaError, InstanceNode, MessageQueue, NodeFlags, QueuedMessage, Runtime,
