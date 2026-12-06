@@ -13,7 +13,9 @@ use crate::id::NodeId;
 use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
 use crate::node::component::ComponentDescriptor;
 use crate::reactivity::{ReactiveContext, ReactiveGraph};
+use crate::renderer::{DrawResult, RatatuiRenderer};
 
+use ratatui::Frame;
 use std::cell::Cell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
@@ -128,6 +130,14 @@ impl Runtime {
     #[must_use]
     pub fn rect(&self, id: NodeId) -> Option<Rect> {
         self.arena.rect(id)
+    }
+
+    /// Executes the Phase 5 Terminal Draw Pass (**RFC-0001 §4.2**) for the subtree rooted at
+    /// `root`, rendering primitive nodes into `frame` using their cached
+    /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect).
+    #[inline]
+    pub fn draw(&self, frame: &mut Frame<'_>, root: NodeId) -> DrawResult {
+        RatatuiRenderer::new().draw(frame, &self.arena, root)
     }
 
     /// Drains pending action messages and flushes all dirty nodes in top-down depth order.

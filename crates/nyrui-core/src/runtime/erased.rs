@@ -66,6 +66,9 @@ pub trait ErasedComponent: fmt::Debug {
     /// Lifecycle hook: component's allocated layout [`Rect`] changed.
     fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>);
 
+    /// Phase 5 draw pass hook: renders primitive visual output into `frame` at `area`.
+    fn draw_erased(&self, _frame: &mut ratatui::Frame<'_>, _area: Rect) {}
+
     /// Downcasts a reference to the inner concrete component if types match.
     fn as_any(&self) -> &dyn Any;
 
@@ -186,6 +189,11 @@ impl<C: Component> ErasedComponent for ComponentInstance<C> {
     fn on_resize(&mut self, old_rect: Rect, new_rect: Rect, ctx: &mut ComponentContext<()>) {
         let mut typed_ctx = ctx.rebind::<C>();
         self.component.on_resize(old_rect, new_rect, &mut typed_ctx);
+    }
+
+    #[inline]
+    fn draw_erased(&self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        self.component.draw(&self.props, frame, area);
     }
 
     #[inline]

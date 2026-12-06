@@ -83,4 +83,13 @@ pub trait Component: 'static + Sized {
     /// Lifecycle hook called when the component's allocated layout [`Rect`] changes
     /// during the Phase 4 Layout Pass (**RFC-0001 §10.1**).
     fn on_resize(&mut self, _old_rect: Rect, _new_rect: Rect, _ctx: &mut ComponentContext<Self>) {}
+
+    /// Draws primitive visual output directly into the Ratatui [`Frame`](ratatui::Frame)
+    /// during the Phase 5 Terminal Draw Pass (**RFC-0001 §4.2**).
+    ///
+    /// Composite components leave this as a no-op and return child [`UiNode`]s from
+    /// [`Component::render`]. Leaf and primitive components (such as
+    /// [`TextComponent`](crate::node::TextComponent)) override this method to render
+    /// directly into their cached layout `area`.
+    fn draw(&self, _props: &Self::Props, _frame: &mut ratatui::Frame<'_>, _area: Rect) {}
 }

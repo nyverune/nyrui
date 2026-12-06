@@ -17,5 +17,5 @@ pub mod ui_node;
 pub use children::Children;
 pub use component::ComponentDescriptor;
 pub use slot::SlotFn;
-pub use text::TextNode;
+pub use text::{TextComponent, TextNode, TextProps};
 pub use ui_node::UiNode;
