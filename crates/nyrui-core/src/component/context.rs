@@ -74,7 +74,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
         Self {
             node_id,
             invalidated: Some(invalidated),
-            message_queue: None,
+            message_queue: arena.message_queue.clone(),
             arena: Some(arena),
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
@@ -127,7 +127,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
         Self {
             node_id,
             invalidated: None,
-            message_queue: None,
+            message_queue: arena.message_queue.clone(),
             arena: Some(arena),
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
@@ -384,7 +384,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
         Self {
             node_id,
             invalidated: Some(invalidated),
-            message_queue: None,
+            message_queue: arena.message_queue.clone(),
             arena: Some(arena),
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
@@ -437,7 +437,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
         Self {
             node_id,
             invalidated: None,
-            message_queue: None,
+            message_queue: arena.message_queue.clone(),
             arena: Some(arena),
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),

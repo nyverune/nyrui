@@ -3,6 +3,7 @@
 use super::error::ArenaError;
 use super::storage::Arena;
 use crate::component::{ComponentContext, RenderContext, ShouldRender};
+use crate::events::{EventPhase, EventPropagation, UiEvent};
 use crate::id::NodeId;
 use crate::node::UiNode;
 use crate::reactivity::{ObserverId, ReactiveGraph};
@@ -174,6 +175,33 @@ impl Arena {
         self.with_instance_mut(id, |instance, arena| {
             let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
             instance.on_resize(old_rect, new_rect, &mut ctx);
+        })
+    }
+
+    /// Invokes the Capture-phase `on_event_capture` hook using Take-and-Restore (**RFC-0001 §8.1**).
+    pub fn on_event_capture(
+        &mut self,
+        id: NodeId,
+        event: &UiEvent,
+        invalidated: &Cell<bool>,
+    ) -> Result<EventPropagation, ArenaError> {
+        self.with_instance_mut(id, |instance, arena| {
+            let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
+            instance.on_event_capture(event, &mut ctx)
+        })
+    }
+
+    /// Invokes the Target or Bubble-phase `on_event` hook using Take-and-Restore (**RFC-0001 §8.1**).
+    pub fn on_event(
+        &mut self,
+        id: NodeId,
+        event: &UiEvent,
+        phase: EventPhase,
+        invalidated: &Cell<bool>,
+    ) -> Result<EventPropagation, ArenaError> {
+        self.with_instance_mut(id, |instance, arena| {
+            let mut ctx = ComponentContext::with_arena(id, invalidated, arena);
+            instance.on_event(event, phase, &mut ctx)
         })
     }
 

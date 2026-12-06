@@ -9,6 +9,9 @@ use super::message::MessageQueue;
 use super::reconcile::mount_node;
 use super::scheduler::Scheduler;
 use super::task::TaskTracker;
+use crate::events::{
+    DispatchResult, EventDispatcher, OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
+};
 use crate::focus::{FocusContext, FocusDirection, FocusError, FocusManager, FocusTransition};
 use crate::id::NodeId;
 use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
@@ -40,6 +43,8 @@ pub struct Runtime {
     pub ui_receiver: UiReceiver,
     /// Tracker managing active Tokio background tasks scoped to components.
     pub task_tracker: TaskTracker,
+    /// 3-phase Capture / Target / Bubble event dispatcher (**RFC-0001 §8.1**).
+    pub events: EventDispatcher,
     /// Focus stack and keyboard Tab traversal manager (**RFC-0001 §9.1**).
     pub focus: FocusManager,
 }
@@ -59,13 +64,15 @@ impl Runtime {
         let reactive_graph = Rc::new(ReactiveGraph::new());
         let (ui_sender, ui_receiver) = UiSender::unbounded();
         let task_tracker = TaskTracker::new();
+        let message_queue = MessageQueue::new();
         let arena = Arena::new()
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
-            .with_ui_sender(ui_sender.clone());
-        let message_queue = MessageQueue::new();
+            .with_ui_sender(ui_sender.clone())
+            .with_message_queue(message_queue.clone());
         let scheduler = Scheduler::new();
         let dirty_cell = Cell::new(false);
+        let events = EventDispatcher::new();
         let focus = FocusManager::new();
 
         Self {
@@ -77,6 +84,7 @@ impl Runtime {
             ui_sender,
             ui_receiver,
             task_tracker,
+            events,
             focus,
         }
     }
@@ -88,13 +96,15 @@ impl Runtime {
         let reactive_graph = Rc::new(ReactiveGraph::with_capacity(capacity));
         let (ui_sender, ui_receiver) = UiSender::unbounded();
         let task_tracker = TaskTracker::new();
+        let message_queue = MessageQueue::new();
         let arena = Arena::with_capacity(capacity)
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
-            .with_ui_sender(ui_sender.clone());
-        let message_queue = MessageQueue::new();
+            .with_ui_sender(ui_sender.clone())
+            .with_message_queue(message_queue.clone());
         let scheduler = Scheduler::with_capacity(capacity);
         let dirty_cell = Cell::new(false);
+        let events = EventDispatcher::new();
         let focus = FocusManager::new();
 
         Self {
@@ -106,6 +116,7 @@ impl Runtime {
             ui_sender,
             ui_receiver,
             task_tracker,
+            events,
             focus,
         }
     }
@@ -149,6 +160,66 @@ impl Runtime {
     #[inline]
     pub fn draw(&self, frame: &mut Frame<'_>, root: NodeId) -> DrawResult {
         RatatuiRenderer::new().draw(frame, &self.arena, root)
+    }
+
+    /// Performs spatial mouse hit-testing against cached layout [`Rect`]s under `root`,
+    /// returning the deepest visible [`NodeId`] containing `(col, row)` (**RFC-0001 §8.1**).
+    #[inline]
+    #[must_use]
+    pub fn hit_test(&self, root: NodeId, col: u16, row: u16) -> Option<NodeId> {
+        hit_test(&self.arena, root, col, row)
+    }
+
+    /// Performs spatial mouse hit-testing respecting overlay stacking order and blocking
+    /// modal backdrops (**RFC-0001 §8.1 & §9.2**).
+    #[inline]
+    #[must_use]
+    pub fn hit_test_with_overlays(
+        &self,
+        root: NodeId,
+        overlays: &[OverlayLayer],
+        col: u16,
+        row: u16,
+    ) -> Option<NodeId> {
+        hit_test_with_overlays(&self.arena, root, overlays, col, row)
+    }
+
+    /// Dispatches a normalized [`UiEvent`] through the 3-phase Capture -> Target -> Bubble
+    /// pipeline (**RFC-0001 §8.1**), scheduling any nodes invalidated during event handling.
+    pub fn dispatch_event(
+        &mut self,
+        root: NodeId,
+        focused: Option<NodeId>,
+        overlays: &[OverlayLayer],
+        event: &UiEvent,
+    ) -> DispatchResult {
+        let result = self.events.dispatch(
+            &mut self.arena,
+            root,
+            focused,
+            overlays,
+            event,
+            &self.dirty_cell,
+        );
+        for &id in &result.invalidated_nodes {
+            self.scheduler.enqueue(&self.arena, id);
+        }
+        result
+    }
+
+    /// Normalizes a raw [`crossterm::event::Event`] into a [`UiEvent`] and dispatches it
+    /// through the 3-phase event pipeline.
+    ///
+    /// Returns `None` if `event` is a terminal window focus event (`FocusGained` / `FocusLost`).
+    pub fn dispatch_crossterm_event(
+        &mut self,
+        root: NodeId,
+        focused: Option<NodeId>,
+        overlays: &[OverlayLayer],
+        event: crossterm::event::Event,
+    ) -> Option<DispatchResult> {
+        let ui_event = UiEvent::from_crossterm(event)?;
+        Some(self.dispatch_event(root, focused, overlays, &ui_event))
     }
 
     /// Drains pending action messages, flushes all dirty nodes in top-down depth order,

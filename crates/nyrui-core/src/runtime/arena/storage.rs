@@ -24,6 +24,8 @@ pub struct Arena {
     pub task_tracker: Option<crate::runtime::task::TaskTracker>,
     /// Cross-thread UI message sender.
     pub ui_sender: Option<crate::runtime::channel::UiSender>,
+    /// Local UI message queue supporting `ctx.callback(...)` emission.
+    pub message_queue: Option<crate::runtime::message::MessageQueue>,
 }
 
 impl Arena {
@@ -38,6 +40,7 @@ impl Arena {
             reactive_graph: None,
             task_tracker: None,
             ui_sender: None,
+            message_queue: None,
         }
     }
 
@@ -52,6 +55,7 @@ impl Arena {
             reactive_graph: None,
             task_tracker: None,
             ui_sender: None,
+            message_queue: None,
         }
     }
 
@@ -89,6 +93,14 @@ impl Arena {
     #[must_use]
     pub fn with_ui_sender(mut self, sender: crate::runtime::channel::UiSender) -> Self {
         self.ui_sender = Some(sender);
+        self
+    }
+
+    /// Attaches a [`crate::runtime::message::MessageQueue`] to this arena.
+    #[inline]
+    #[must_use]
+    pub fn with_message_queue(mut self, queue: crate::runtime::message::MessageQueue) -> Self {
+        self.message_queue = Some(queue);
         self
     }
 

@@ -5,6 +5,7 @@
 
 pub mod callback;
 pub mod component;
+pub mod events;
 pub mod focus;
 pub mod id;
 pub mod layout;
@@ -16,6 +17,12 @@ pub mod runtime;
 
 pub use callback::Callback;
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
+pub use events::{
+    DispatchResult, EventContext, EventDispatcher, EventListener, EventPhase, EventPropagation,
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind, OverlayLayer, UiEvent, ancestor_path, dispatch_event, find_focused_node,
+    hit_test, hit_test_with_overlays, rect_contains_point, resolve_event_target,
+};
 pub use focus::{
     FocusContext, FocusDirection, FocusError, FocusManager, FocusOptions, FocusTransition,
     collect_focusables, is_in_subtree, is_node_focusable,
