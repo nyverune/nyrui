@@ -2,13 +2,13 @@
 //! (**RFC-0001 §3.2, §5.1, and §6.3**).
 
 use crate::ui::ast::{
-    ChildrenBlock, ComponentNode, ElseBranch, ForNode, IfNode, MatchArmBody, MatchNode, UiElement,
-    UiRoot,
+    ChildrenBlock, ComponentNode, ElseBranch, ForNode, IfNode, MatchArmBody, MatchNode, SlotNode,
+    UiElement, UiRoot,
 };
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::{Result, spanned::Spanned};
+use syn::{Ident, Result, spanned::Spanned};
 
 /// Monotonic compile-time allocator assigning distinct `scope: u16` IDs to every conditional
 /// branch and loop body within a parent child list (**RFC-0001 §6.3**).
@@ -137,42 +137,87 @@ fn lower_component(comp: &ComponentNode, current_scope: u16) -> Result<TokenStre
 fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
     let brace_span = block.brace_token.span.open();
 
-    if block.children.is_empty() {
-        return Ok(quote_spanned! { brace_span =>
-            .children(::nyrui_core::node::Children::new())
-        });
-    }
-
-    let len = block.children.len();
-    let init_children = if len > 4 {
-        quote_spanned! { brace_span =>
-            ::nyrui_core::node::Children::with_capacity(#len)
+    // Emit `.children(...)` when default children are present or when the block is completely
+    // empty (`Component {}`), but omit it when the block contains only named/scoped slots
+    // (`Dialog { slot body { ... } slot footer { ... } }`).
+    let default_children_call = if block.children.is_empty() {
+        if block.slots.is_empty() {
+            Some(quote_spanned! { brace_span =>
+                .children(::nyrui_core::node::Children::new())
+            })
+        } else {
+            None
         }
     } else {
-        quote_spanned! { brace_span =>
-            ::nyrui_core::node::Children::new()
+        let len = block.children.len();
+        let init_children = if len > 4 {
+            quote_spanned! { brace_span =>
+                ::nyrui_core::node::Children::with_capacity(#len)
+            }
+        } else {
+            quote_spanned! { brace_span =>
+                ::nyrui_core::node::Children::new()
+            }
+        };
+
+        let mut child_scope_alloc = ScopeAllocator::new();
+        let mut push_stmts = Vec::with_capacity(len);
+        for (idx, child) in block.children.iter().enumerate() {
+            let idx_u32 = idx as u32;
+            let child_expr = lower_element(child, 0, &mut child_scope_alloc)?;
+            push_stmts.push(quote! {
+                __nyrui_children.push(
+                    ::nyrui_core::node::UiNode::with_positional_index(#child_expr, #idx_u32)
+                );
+            });
         }
+
+        Some(quote_spanned! { brace_span =>
+            .children({
+                let mut __nyrui_children = #init_children;
+                #(#push_stmts)*
+                __nyrui_children
+            })
+        })
     };
 
-    let mut child_scope_alloc = ScopeAllocator::new();
-    let mut push_stmts = Vec::with_capacity(len);
-    for (idx, child) in block.children.iter().enumerate() {
-        let idx_u32 = idx as u32;
-        let child_expr = lower_element(child, 0, &mut child_scope_alloc)?;
-        push_stmts.push(quote! {
-            __nyrui_children.push(
-                ::nyrui_core::node::UiNode::with_positional_index(#child_expr, #idx_u32)
-            );
-        });
+    let mut slot_calls = Vec::with_capacity(block.slots.len());
+    for slot in &block.slots {
+        slot_calls.push(lower_slot(slot)?);
     }
 
-    Ok(quote_spanned! { brace_span =>
-        .children({
-            let mut __nyrui_children = #init_children;
-            #(#push_stmts)*
-            __nyrui_children
-        })
+    Ok(quote! {
+        #default_children_call
+        #(#slot_calls)*
     })
+}
+
+fn lower_slot(slot: &SlotNode) -> Result<TokenStream> {
+    let name_span = slot.name.span();
+    let method_ident = Ident::new(
+        &format!("slot_{}", slot.name.to_string().trim_start_matches("r#")),
+        name_span,
+    );
+
+    let mut slot_scope_alloc = ScopeAllocator::new();
+    let body_expr = lower_element_list(&slot.body, 0, &mut slot_scope_alloc)?;
+
+    match &slot.scoped {
+        None => Ok(quote_spanned! { name_span =>
+            .#method_ident(#body_expr)
+        }),
+        Some(scoped) => {
+            let params = &scoped.params;
+            let closure = quote_spanned! { scoped.pipe_span =>
+                ::nyrui_core::node::SlotFn::new(move |#(#params),*| {
+                    #body_expr
+                })
+            };
+            Ok(quote_spanned! { name_span =>
+                .#method_ident(#closure)
+            })
+        }
+    }
 }
 
 fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStream> {

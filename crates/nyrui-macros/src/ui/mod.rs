@@ -319,4 +319,129 @@ mod tests {
         let err = syn::parse_str::<UiRoot>(src).expect_err("missing comma in match arm must fail");
         assert!(err.to_string().contains("expected `,` after match arm"));
     }
+
+    #[test]
+    fn parses_named_scoped_and_mixed_default_slot_ast() {
+        let src = r#"
+            Card(title: "Mixed") {
+                slot header {
+                    TextNode("Header")
+                }
+                TextNode("Default Child")
+                slot row |item: &RowData| {
+                    Row {
+                        TextNode(item.name.clone())
+                    }
+                }
+                slot badge move |tag| {
+                    TextNode(tag.clone())
+                }
+            }
+        "#;
+
+        let root: UiRoot = syn::parse_str(src).expect("parse mixed slots");
+        let ast::UiElement::Component(card) = &root.nodes[0] else {
+            panic!("expected Card component");
+        };
+        let block = card.children.as_ref().expect("card body");
+        assert_eq!(block.children.len(), 1);
+        assert_eq!(block.slots.len(), 3);
+        assert_eq!(block.slots[0].name, "header");
+        assert!(block.slots[0].scoped.is_none());
+        assert_eq!(block.slots[1].name, "row");
+        assert_eq!(
+            block.slots[1].scoped.as_ref().map(|s| s.params.len()),
+            Some(1)
+        );
+        assert_eq!(block.slots[2].name, "badge");
+        assert_eq!(
+            block.slots[2].scoped.as_ref().map(|s| s.params.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn slot_only_component_omits_children_call_and_preserves_spans() {
+        let src = r#"
+            DataTable(rows: my_rows) {
+                slot header {
+                    TextNode(my_header_title)
+                }
+                slot row |my_item: &MyRowData| {
+                    TextNode(my_item.label)
+                }
+            }
+        "#;
+
+        let input_stream = TokenStream::from_str(src).expect("lex slot ui!");
+        let output_stream = expand_ui(input_stream.clone()).expect("expand slot ui!");
+        let rendered = output_stream.to_string();
+
+        assert!(
+            !rendered.contains(". children ("),
+            "slot-only component body must not emit `.children(...)`: {rendered}"
+        );
+        assert!(rendered.contains("slot_header"));
+        assert!(rendered.contains("slot_row"));
+        assert!(rendered.contains("SlotFn :: new"));
+
+        // Verify spans on slot names transfer to `slot_<name>` identifiers, and scoped params/body
+        // preserve their exact input spans.
+        let mut header_in = Vec::new();
+        let mut header_out = Vec::new();
+        collect_ident_spans(input_stream.clone(), "header", &mut header_in);
+        collect_ident_spans(output_stream.clone(), "slot_header", &mut header_out);
+        assert_eq!(header_in.len(), 1);
+        assert_eq!(header_out, header_in);
+
+        let mut row_in = Vec::new();
+        let mut row_out = Vec::new();
+        collect_ident_spans(input_stream.clone(), "row", &mut row_in);
+        collect_ident_spans(output_stream.clone(), "slot_row", &mut row_out);
+        assert_eq!(row_in.len(), 1);
+        assert_eq!(row_out, row_in);
+
+        for ident in ["my_header_title", "my_item", "MyRowData"] {
+            let mut in_spans = Vec::new();
+            let mut out_spans = Vec::new();
+            collect_ident_spans(input_stream.clone(), ident, &mut in_spans);
+            collect_ident_spans(output_stream.clone(), ident, &mut out_spans);
+            assert_eq!(out_spans, in_spans, "span mismatch for `{ident}`");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_slot_declarations() {
+        let err = syn::parse_str::<UiRoot>(
+            r#"Dialog { slot header { TextNode("A") } slot header { TextNode("B") } }"#,
+        )
+        .expect_err("duplicate slot must fail");
+        assert!(err.to_string().contains("duplicate slot `header`"));
+
+        let err =
+            syn::parse_str::<UiRoot>(r#"Dialog(slot_header: h) { slot header { TextNode("B") } }"#)
+                .expect_err("conflicting prop and slot must fail");
+        assert!(
+            err.to_string()
+                .contains("cannot specify both property `slot_header` and `slot header`")
+        );
+
+        let err = syn::parse_str::<UiRoot>(r#"slot header { TextNode("Top") }"#)
+            .expect_err("top-level slot must fail");
+        assert!(
+            err.to_string().contains(
+                "slots can only be declared directly inside a component's `{ ... }` body"
+            )
+        );
+
+        let err = syn::parse_str::<UiRoot>(
+            r#"Column { if cond { slot header { TextNode("Nested") } } }"#,
+        )
+        .expect_err("slot inside control flow must fail");
+        assert!(
+            err.to_string().contains(
+                "slots can only be declared directly inside a component's `{ ... }` body"
+            )
+        );
+    }
 }

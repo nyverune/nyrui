@@ -7,7 +7,7 @@ use nyrui_core::layout::{
     Alignment, Column, Constraint, Container, Direction, Flex, Grid, Padding, Row, ScrollArea,
     Spacer, SplitPane, Stack,
 };
-use nyrui_core::node::{Children, ComponentDescriptor, TextNode, UiNode};
+use nyrui_core::node::{Children, ComponentDescriptor, SlotFn, TextNode, UiNode};
 use nyrui_core::props::SharedStr;
 use nyrui_core::reactivity::Signal;
 use nyrui_core::renderer::{CanvasDraw, NativeWidget, RatatuiRenderer, buffer_to_string};
@@ -1629,4 +1629,436 @@ fn top_level_for_and_empty_control_flow_blocks_expand_cleanly() {
         for _n in 0..3 {}
     };
     assert_ui_node_parity(&empty_for, &UiNode::empty());
+}
+
+// -----------------------------------------------------------------------------
+// 7. Slots: Default, Named (`slot name { ... }`), and Scoped (`slot name |x| { ... }`)
+// -----------------------------------------------------------------------------
+
+struct Dialog {
+    title: SharedStr,
+    header: Option<UiNode>,
+    body: Option<UiNode>,
+    footer: Option<UiNode>,
+}
+
+impl Dialog {
+    fn new() -> Self {
+        Self {
+            title: SharedStr::from(""),
+            header: None,
+            body: None,
+            footer: None,
+        }
+    }
+
+    fn title(mut self, title: impl Into<SharedStr>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    fn slot_header(mut self, header: impl Into<UiNode>) -> Self {
+        self.header = Some(header.into());
+        self
+    }
+
+    fn slot_body(mut self, body: impl Into<UiNode>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    fn slot_footer(mut self, footer: impl Into<UiNode>) -> Self {
+        self.footer = Some(footer.into());
+        self
+    }
+
+    fn into_node(self) -> UiNode {
+        let mut col = Column::new().child(
+            TextNode::new(format!("[Dialog: {}]", self.title)).constraint(Constraint::Length(1)),
+        );
+        if let Some(header) = self.header {
+            col = col.child(header);
+        }
+        if let Some(body) = self.body {
+            col = col.child(body);
+        }
+        if let Some(footer) = self.footer {
+            col = col.child(
+                Row::new()
+                    .spacing(1)
+                    .constraint(Constraint::Length(1))
+                    .child(footer),
+            );
+        }
+        col.into_node()
+    }
+}
+
+#[test]
+fn named_slots_render_with_exact_builder_parity() {
+    let show_warning = true;
+
+    let from_macro = ui! {
+        Dialog(title: "Delete Identity", key: "confirm_dialog") {
+            slot header {
+                if show_warning {
+                    TextNode("! Warning", constraint: Constraint::Length(1))
+                }
+            }
+            slot body {
+                TextNode("Delete SSH key?", constraint: Constraint::Length(1))
+            }
+            slot footer {
+                TextNode("[Cancel]", constraint: Constraint::Length(8))
+                TextNode("[Delete]", constraint: Constraint::Length(8))
+            }
+        }
+    };
+
+    let from_builder = Dialog::new()
+        .title("Delete Identity")
+        .slot_header(
+            TextNode::new("! Warning")
+                .constraint(Constraint::Length(1))
+                .into_node()
+                .with_scope(1),
+        )
+        .slot_body(
+            TextNode::new("Delete SSH key?")
+                .constraint(Constraint::Length(1))
+                .into_node(),
+        )
+        .slot_footer(UiNode::fragment([
+            TextNode::new("[Cancel]")
+                .constraint(Constraint::Length(8))
+                .into_node()
+                .with_positional_index(0),
+            TextNode::new("[Delete]")
+                .constraint(Constraint::Length(8))
+                .into_node()
+                .with_positional_index(1),
+        ]))
+        .into_node()
+        .with_key("confirm_dialog");
+
+    assert_ui_node_parity(&from_macro, &from_builder);
+
+    let renderer = RatatuiRenderer::new();
+
+    let mut rt_a = Runtime::new();
+    let root_a = mount_ui_node(&mut rt_a, from_macro);
+    let buf_a = renderer
+        .render_to_buffer(&mut rt_a, root_a, 28, 4)
+        .expect("render macro dialog");
+
+    let mut rt_b = Runtime::new();
+    let root_b = mount_ui_node(&mut rt_b, from_builder);
+    let buf_b = renderer
+        .render_to_buffer(&mut rt_b, root_b, 28, 4)
+        .expect("render builder dialog");
+
+    assert_eq!(buf_a, buf_b);
+    let text = buffer_to_string(&buf_a);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    assert_eq!(
+        lines,
+        vec![
+            "[Dialog: Delete Identity]",
+            "! Warning",
+            "Delete SSH key?",
+            "[Cancel] [Delete]",
+        ]
+    );
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SshIdentity {
+    name: SharedStr,
+    fingerprint: SharedStr,
+}
+
+#[component]
+pub fn DataTable<T: Clone + 'static>(
+    rows: Vec<T>,
+    slot_row: SlotFn<T>,
+    #[prop(optional)] slot_empty: Option<SlotFn<()>>,
+) -> UiNode {
+    if rows.is_empty() {
+        return slot_empty.map_or_else(UiNode::empty, |empty_fn| empty_fn.render(&()));
+    }
+
+    let mut col = Column::new();
+    for item in &rows {
+        col = col.child(slot_row.render(item));
+    }
+    col.into_node()
+}
+
+#[test]
+fn scoped_slots_render_typed_inferred_and_destructured_rows() {
+    let identities = vec![
+        SshIdentity {
+            name: SharedStr::from("prod"),
+            fingerprint: SharedStr::from("SHA256:aaa"),
+        },
+        SshIdentity {
+            name: SharedStr::from("dev"),
+            fingerprint: SharedStr::from("SHA256:bbb"),
+        },
+    ];
+
+    // 1. Typed scoped slot matching RFC-0001 §5.3 (`slot row |identity: &SshIdentity| { ... }`)
+    let from_macro = ui! {
+        DataTable(rows: identities.clone(), key: "identities") {
+            slot row |identity: &SshIdentity| {
+                Row(spacing: 1, constraint: Constraint::Length(1)) {
+                    TextNode(identity.name.clone(), constraint: Constraint::Length(5))
+                    TextNode(identity.fingerprint.clone(), constraint: Constraint::Length(12))
+                }
+            }
+        }
+    };
+
+    let from_builder = DataTable::builder()
+        .rows(identities.clone())
+        .slot_row(SlotFn::new(move |identity: &SshIdentity| {
+            Row::new()
+                .spacing(1)
+                .constraint(Constraint::Length(1))
+                .child(TextNode::new(identity.name.clone()).constraint(Constraint::Length(5)))
+                .child(
+                    TextNode::new(identity.fingerprint.clone()).constraint(Constraint::Length(12)),
+                )
+                .into_node()
+        }))
+        .into_node()
+        .with_key("identities");
+
+    let renderer = RatatuiRenderer::new();
+
+    let mut rt_a = Runtime::new();
+    let root_a = mount_ui_node(&mut rt_a, from_macro);
+    let buf_a = renderer
+        .render_to_buffer(&mut rt_a, root_a, 20, 2)
+        .expect("render macro data table");
+
+    let mut rt_b = Runtime::new();
+    let root_b = mount_ui_node(&mut rt_b, from_builder);
+    let buf_b = renderer
+        .render_to_buffer(&mut rt_b, root_b, 20, 2)
+        .expect("render builder data table");
+
+    assert_eq!(buf_a, buf_b);
+    let text = buffer_to_string(&buf_a);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    assert_eq!(lines, vec!["prod  SHA256:aaa", "dev   SHA256:bbb"]);
+
+    // 2. Untyped/destructured scoped slot + optional empty fallback slot
+    let empty_table = ui! {
+        DataTable<SshIdentity>(rows: Vec::new()) {
+            slot row |SshIdentity { name, .. }: &SshIdentity| {
+                TextNode(name.clone())
+            }
+            slot empty |_| {
+                TextNode("No identities")
+            }
+        }
+    };
+
+    let mut rt_empty = Runtime::new();
+    let root_empty = mount_ui_node(&mut rt_empty, empty_table);
+    let buf_empty = renderer
+        .render_to_buffer(&mut rt_empty, root_empty, 16, 1)
+        .expect("render empty table fallback slot");
+    assert_eq!(buffer_to_string(&buf_empty).trim_end(), "No identities");
+}
+
+struct CompositeCard {
+    tags: Vec<SharedStr>,
+    header: Option<UiNode>,
+    children: Children,
+    tag_renderer: Option<SlotFn<SharedStr>>,
+    footer: Option<UiNode>,
+}
+
+impl CompositeCard {
+    fn new() -> Self {
+        Self {
+            tags: Vec::new(),
+            header: None,
+            children: Children::new(),
+            tag_renderer: None,
+            footer: None,
+        }
+    }
+
+    fn tags(mut self, tags: impl IntoIterator<Item = SharedStr>) -> Self {
+        self.tags = tags.into_iter().collect();
+        self
+    }
+
+    fn slot_header(mut self, header: impl Into<UiNode>) -> Self {
+        self.header = Some(header.into());
+        self
+    }
+
+    fn children(mut self, children: impl Into<Children>) -> Self {
+        self.children = children.into();
+        self
+    }
+
+    fn slot_tag(mut self, renderer: SlotFn<SharedStr>) -> Self {
+        self.tag_renderer = Some(renderer);
+        self
+    }
+
+    fn slot_footer(mut self, footer: impl Into<UiNode>) -> Self {
+        self.footer = Some(footer.into());
+        self
+    }
+
+    fn into_node(self) -> UiNode {
+        let mut col = Column::new();
+        if let Some(header) = self.header {
+            col = col.child(header);
+        }
+        col = col.children(self.children);
+        if let Some(tag_fn) = self.tag_renderer {
+            let mut tag_row = Row::new().spacing(1).constraint(Constraint::Length(1));
+            for tag in &self.tags {
+                tag_row = tag_row.child(tag_fn.render(tag));
+            }
+            col = col.child(tag_row);
+        }
+        if let Some(footer) = self.footer {
+            col = col.child(footer);
+        }
+        col.into_node()
+    }
+}
+
+#[test]
+fn component_combining_default_named_and_scoped_slots_matches_manual_builder() {
+    let prefix = SharedStr::from("#");
+    let tags = vec![SharedStr::from("rust"), SharedStr::from("tui")];
+
+    let from_macro = ui! {
+        CompositeCard(tags: tags.clone()) {
+            slot header {
+                TextNode("=== Card ===", constraint: Constraint::Length(1))
+            }
+            TextNode("Default Body 1", constraint: Constraint::Length(1))
+            TextNode("Default Body 2", constraint: Constraint::Length(1))
+            slot tag |t| {
+                TextNode(format!("{prefix}{t}"), constraint: Constraint::Length(5))
+            }
+            slot footer {
+                TextNode("--- End ---", constraint: Constraint::Length(1))
+            }
+        }
+    };
+
+    let prefix_manual = SharedStr::from("#");
+    let from_builder = CompositeCard::new()
+        .tags(tags)
+        .slot_header(TextNode::new("=== Card ===").constraint(Constraint::Length(1)))
+        .children(
+            Children::new()
+                .push_child(TextNode::new("Default Body 1").constraint(Constraint::Length(1)))
+                .push_child(TextNode::new("Default Body 2").constraint(Constraint::Length(1))),
+        )
+        .slot_tag(SlotFn::new(move |t: &SharedStr| {
+            TextNode::new(format!("{prefix_manual}{t}"))
+                .constraint(Constraint::Length(5))
+                .into_node()
+        }))
+        .slot_footer(TextNode::new("--- End ---").constraint(Constraint::Length(1)))
+        .into_node();
+
+    let renderer = RatatuiRenderer::new();
+
+    let mut rt_a = Runtime::new();
+    let root_a = mount_ui_node(&mut rt_a, from_macro);
+    let buf_a = renderer
+        .render_to_buffer(&mut rt_a, root_a, 18, 5)
+        .expect("render macro composite card");
+
+    let mut rt_b = Runtime::new();
+    let root_b = mount_ui_node(&mut rt_b, from_builder);
+    let buf_b = renderer
+        .render_to_buffer(&mut rt_b, root_b, 18, 5)
+        .expect("render builder composite card");
+
+    assert_eq!(buf_a, buf_b);
+    let text = buffer_to_string(&buf_a);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    assert_eq!(
+        lines,
+        vec![
+            "=== Card ===",
+            "Default Body 1",
+            "Default Body 2",
+            "#rust #tui",
+            "--- End ---",
+        ]
+    );
+}
+
+#[derive(Props, Clone)]
+struct ReactiveScopedSlotHostProps {
+    pub count: Signal<i32>,
+}
+
+struct ReactiveScopedSlotHost;
+
+impl Component for ReactiveScopedSlotHost {
+    type Props = ReactiveScopedSlotHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
+        let count = props.count;
+        ui! {
+            DataTable(rows: vec![SharedStr::from("A"), SharedStr::from("B")]) {
+                slot row |label: &SharedStr| {
+                    Row(spacing: 1, constraint: Constraint::Length(1)) {
+                        TextNode(label.clone(), constraint: Constraint::Length(2))
+                        ReactiveLabel(count: count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scoped_slot_captures_copy_signal_handles_for_fine_grained_updates() {
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let count = runtime.reactive_graph.create_signal(3);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<ReactiveScopedSlotHost>(
+        ReactiveScopedSlotHostProps::builder().count(count).build(),
+        NodeKey::explicit("reactive_slot_host"),
+    ));
+
+    let buf1 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 2)
+        .expect("initial reactive slot render");
+    let text1 = buffer_to_string(&buf1);
+    let lines1: Vec<&str> = text1.lines().map(str::trim_end).collect();
+    assert_eq!(lines1, vec!["A  Count=3", "B  Count=3"]);
+
+    count.set(&runtime, 42);
+    runtime.flush();
+
+    let buf2 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 2)
+        .expect("updated reactive slot render");
+    let text2 = buffer_to_string(&buf2);
+    let lines2: Vec<&str> = text2.lines().map(str::trim_end).collect();
+    assert_eq!(lines2, vec!["A  Count=42", "B  Count=42"]);
 }

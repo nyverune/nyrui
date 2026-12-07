@@ -2,16 +2,17 @@
 
 use crate::ui::ast::{
     ChildrenBlock, ComponentNode, ElseBranch, ForNode, IfNode, KeyArg, MatchArm, MatchArmBody,
-    MatchNode, PropArg, UiElement, UiRoot,
+    MatchNode, PropArg, ScopedSlotParams, SlotNode, UiElement, UiRoot,
 };
 
 use syn::{
-    AngleBracketedGenericArguments, Attribute, Expr, Ident, Pat, Path, PathArguments, PathSegment,
-    Result, Token, braced,
+    AngleBracketedGenericArguments, Attribute, Expr, Ident, Pat, PatType, Path, PathArguments,
+    PathSegment, Result, Token, Type, braced,
     ext::IdentExt,
     parenthesized,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
+    spanned::Spanned,
     token,
 };
 
@@ -38,10 +39,104 @@ impl Parse for UiElement {
             input.parse::<MatchNode>().map(Self::Match)
         } else if input.peek(Token![for]) {
             input.parse::<ForNode>().map(Self::For)
+        } else if is_slot_directive(input) {
+            let slot_kw: Ident = input.parse()?;
+            Err(syn::Error::new(
+                slot_kw.span(),
+                "slots can only be declared directly inside a component's `{ ... }` body",
+            ))
         } else {
             input.parse::<ComponentNode>().map(Self::Component)
         }
     }
+}
+
+impl Parse for SlotNode {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let slot_kw: Ident = input.parse()?;
+        if slot_kw != "slot" {
+            return Err(syn::Error::new(slot_kw.span(), "expected `slot`"));
+        }
+
+        let name: Ident = input.parse()?;
+
+        // Optional `move` keyword before scoped slot closure parameters `|...|`.
+        let move_kw = if input.peek(Token![move]) {
+            Some(input.parse::<Token![move]>()?)
+        } else {
+            None
+        };
+
+        let scoped = if input.peek(Token![||]) {
+            let or_or: Token![||] = input.parse()?;
+            Some(ScopedSlotParams {
+                pipe_span: move_kw.map_or_else(|| or_or.span(), |m| m.span()),
+                params: Vec::new(),
+            })
+        } else if input.peek(Token![|]) {
+            let or1: Token![|] = input.parse()?;
+            let mut params = Vec::new();
+            while !input.peek(Token![|]) {
+                params.push(parse_closure_param(input)?);
+                if input.peek(Token![,]) {
+                    let _comma: Token![,] = input.parse()?;
+                } else {
+                    break;
+                }
+            }
+            let _or2: Token![|] = input.parse()?;
+            Some(ScopedSlotParams {
+                pipe_span: move_kw.map_or_else(|| or1.span(), |m| m.span()),
+                params,
+            })
+        } else if let Some(move_tok) = move_kw {
+            return Err(syn::Error::new(
+                move_tok.span(),
+                "expected scoped slot parameters `|...|` after `move`",
+            ));
+        } else {
+            None
+        };
+
+        if !input.peek(token::Brace) {
+            return Err(
+                input.error("expected `{` or scoped slot parameters `|...|` after slot name")
+            );
+        }
+
+        let content;
+        let _brace = braced!(content in input);
+        let body = parse_element_list(&content)?;
+
+        Ok(Self { name, scoped, body })
+    }
+}
+
+fn parse_closure_param(input: ParseStream<'_>) -> Result<Pat> {
+    let pat = Pat::parse_single(input)?;
+    if input.peek(Token![:]) {
+        let colon_token: Token![:] = input.parse()?;
+        let ty: Type = input.parse()?;
+        Ok(Pat::Type(PatType {
+            attrs: Vec::new(),
+            pat: Box::new(pat),
+            colon_token,
+            ty: Box::new(ty),
+        }))
+    } else {
+        Ok(pat)
+    }
+}
+
+/// Returns `true` if the next tokens begin a `slot <name> ...` directive (distinguishing
+/// `slot header { ... }` / `slot row |x| { ... }` from component paths like `slot::Widget`
+/// or `slot(...)`).
+fn is_slot_directive(input: ParseStream<'_>) -> bool {
+    let fork = input.fork();
+    let Ok(kw) = fork.parse::<Ident>() else {
+        return false;
+    };
+    kw == "slot" && fork.peek(Ident)
 }
 
 impl Parse for IfNode {
@@ -217,18 +312,50 @@ impl Parse for ComponentNode {
             let content;
             let brace_token = braced!(content in input);
 
-            if props.iter().any(|prop| prop.name == "children") {
+            let mut child_nodes = Vec::new();
+            let mut slots = Vec::new();
+            let mut seen_slot_names: Vec<Ident> = Vec::new();
+
+            while !content.is_empty() {
+                if is_slot_directive(&content) {
+                    let slot: SlotNode = content.parse()?;
+                    if seen_slot_names.iter().any(|prev| prev == &slot.name) {
+                        return Err(syn::Error::new(
+                            slot.name.span(),
+                            format!("duplicate slot `{}` on component", slot.name),
+                        ));
+                    }
+                    let setter_name =
+                        format!("slot_{}", slot.name.to_string().trim_start_matches("r#"));
+                    if props.iter().any(|prop| prop.name == setter_name) {
+                        return Err(syn::Error::new(
+                            slot.name.span(),
+                            format!(
+                                "cannot specify both property `{setter_name}` and `slot {}`",
+                                slot.name
+                            ),
+                        ));
+                    }
+                    seen_slot_names.push(slot.name.clone());
+                    slots.push(slot);
+                } else {
+                    child_nodes.push(content.parse()?);
+                }
+            }
+
+            if (!child_nodes.is_empty() || slots.is_empty())
+                && props.iter().any(|prop| prop.name == "children")
+            {
                 return Err(syn::Error::new(
                     brace_token.span.open(),
                     "cannot specify both a `children` property and a `{ ... }` children block",
                 ));
             }
 
-            let child_nodes = parse_element_list(&content)?;
-
             Some(ChildrenBlock {
                 brace_token,
                 children: child_nodes,
+                slots,
             })
         } else {
             None
