@@ -1,0 +1,10 @@
+error[E0599]: no method named `build` found for struct `ButtonPropsBuilder` in the current scope
+  --> tests/ui/missing_required_derive_prop.rs:13:51
+   |
+ 4 | #[derive(Props)]
+   |          ----- method `build` not found for this struct
+...
+13 |     let _ = ButtonProps::builder().disabled(true).build();
+   |                                                   ^^^^^ method not found in `ButtonPropsBuilder`
+   |
+   = note: the method was found for `ButtonPropsBuilder<nyrui_core::SharedStr>`

@@ -1,0 +1,10 @@
+error[E0599]: no method named `spacng` found for struct `nyrui_core::Column` in the current scope
+ --> tests/ui/unknown_prop_name.rs:7:16
+  |
+7 |         Column(spacng: 1)
+  |                ^^^^^^
+  |
+help: there is a method `spacing` with a similar name
+  |
+7 |         Column(spacing: 1)
+  |                    +

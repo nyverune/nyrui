@@ -1,0 +1,5 @@
+error: unexpected end of input, expected `{` or scoped slot parameters `|...|` after slot name
+ --> tests/ui/invalid_slot_missing_body.rs:8:9
+  |
+8 |         }
+  |         ^

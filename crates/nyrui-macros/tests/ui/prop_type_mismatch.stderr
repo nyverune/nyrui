@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `u32: From<&str>` is not satisfied
+  --> tests/ui/prop_type_mismatch.rs:13:44
+   |
+13 |         CounterBadge(label: "Jobs", count: "not_a_number")
+   |                                     -----  ^^^^^^^^^^^^^^ the trait `From<&str>` is not implemented for `u32`
+   |                                     |
+   |                                     required by a bound introduced by this call
+   |
+   = help: `u32` implements trait `From<T>`:
+             From<Ipv4Addr>
+             From<bool>
+             From<char>
+             From<std::ascii::Char>
+             From<u16>
+             From<u8>
+   = note: required for `&str` to implement `Into<u32>`
+note: required by a bound in `CounterBadgePropsBuilder::<__NyruiState0, __NyruiState1>::count`
+  --> tests/ui/prop_type_mismatch.rs:5:1
+   |
+ 5 | #[component]
+   | ^^^^^^^^^^^^ required by this bound in `CounterBadgePropsBuilder::<__NyruiState0, __NyruiState1>::count`
+ 6 | fn CounterBadge(label: SharedStr, count: u32) -> UiNode {
+   = note: this error originates in the attribute macro `component` (in Nightly builds, run with -Z macro-backtrace for more info)
