@@ -284,6 +284,7 @@ dependencies = [
  "nyrui-core",
  "proc-macro2",
  "quote",
+ "ratatui",
  "syn 2.0.119",
 ]
 

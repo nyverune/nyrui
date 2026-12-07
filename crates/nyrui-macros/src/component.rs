@@ -367,6 +367,14 @@ pub fn expand_component(attr_args: TokenStream, item: ItemFn) -> Result<TokenStr
             #vis fn builder() -> #builder_ident #builder_ret_ty_args {
                 #props_ident::builder()
             }
+
+            #[doc = #builder_fn_doc]
+            #[allow(clippy::new_ret_no_self)]
+            #[inline]
+            #[must_use]
+            #vis fn new() -> #builder_ident #builder_ret_ty_args {
+                #props_ident::builder()
+            }
         }
 
         #[automatically_derived]
