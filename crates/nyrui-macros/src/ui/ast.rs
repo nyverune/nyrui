@@ -1,6 +1,6 @@
-//! Abstract syntax tree for the `ui!` declarative macro (**RFC-0001 §5.1**).
+//! Abstract syntax tree for the `ui!` declarative macro (**RFC-0001 §5.1 and §6.3**).
 
-use syn::{Expr, Ident, Path, token};
+use syn::{Attribute, Expr, Ident, Pat, Path, Token, token};
 
 /// Top-level input passed to `ui! { ... }`, containing zero or more sibling nodes.
 #[derive(Debug)]
@@ -8,11 +8,18 @@ pub struct UiRoot {
     pub nodes: Vec<UiElement>,
 }
 
-/// A single declarative element inside `ui! { ... }` or a component's `{ ... }` children block.
+/// A single declarative element inside `ui! { ... }`, a component's `{ ... }` children block,
+/// or a control-flow branch body.
 #[derive(Debug)]
 pub enum UiElement {
     /// A component invocation: `ComponentName(positional..., prop: expr, key: expr) { ...children... }`.
     Component(ComponentNode),
+    /// A conditional branch: `if cond { ... } else if cond2 { ... } else { ... }`.
+    If(IfNode),
+    /// A pattern-matching branch: `match expr { pat => { ... }, ... }`.
+    Match(MatchNode),
+    /// An iterative child generator: `for pat in iter_expr { ... }`.
+    For(ForNode),
 }
 
 /// A parsed component invocation in `ui!`.
@@ -51,4 +58,59 @@ pub struct KeyArg {
 pub struct ChildrenBlock {
     pub brace_token: token::Brace,
     pub children: Vec<UiElement>,
+}
+
+/// A conditional `if cond { ... } [else if ... | else { ... }]` block inside `ui!`.
+#[derive(Debug)]
+pub struct IfNode {
+    pub if_token: Token![if],
+    pub cond: Expr,
+    pub then_branch: Vec<UiElement>,
+    pub else_branch: Option<(Token![else], ElseBranch)>,
+}
+
+/// The `else` continuation of an [`IfNode`].
+#[derive(Debug)]
+pub enum ElseBranch {
+    /// Chained `else if cond { ... }`.
+    ElseIf(Box<IfNode>),
+    /// Terminal `else { ... }` block.
+    Block(Vec<UiElement>),
+}
+
+/// A `match expr { pat => { ... }, ... }` block inside `ui!`.
+#[derive(Debug)]
+pub struct MatchNode {
+    pub match_token: Token![match],
+    pub expr: Expr,
+    pub arms: Vec<MatchArm>,
+}
+
+/// A single arm inside a [`MatchNode`].
+#[derive(Debug)]
+pub struct MatchArm {
+    pub attrs: Vec<Attribute>,
+    pub pat: Pat,
+    pub guard: Option<(Token![if], Box<Expr>)>,
+    pub fat_arrow_token: Token![=>],
+    pub body: MatchArmBody,
+}
+
+/// The right-hand side of a [`MatchArm`].
+#[derive(Debug)]
+pub enum MatchArmBody {
+    /// Braced body `{ ...children... }`.
+    Block(Vec<UiElement>),
+    /// Unbraced single UI element `Component(...)`, `if ...`, `match ...`, or `for ...`.
+    Single(Box<UiElement>),
+}
+
+/// A `for pat in iter_expr { ... }` loop inside `ui!`.
+#[derive(Debug)]
+pub struct ForNode {
+    pub for_token: Token![for],
+    pub pat: Pat,
+    pub in_token: Token![in],
+    pub iter: Expr,
+    pub body: Vec<UiElement>,
 }

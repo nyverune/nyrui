@@ -13,7 +13,7 @@ use syn::Result;
 /// evaluating to `::nyrui_core::node::UiNode`.
 pub fn expand_ui(input: TokenStream) -> Result<TokenStream> {
     let root: UiRoot = syn::parse2(input)?;
-    Ok(codegen::lower_root(&root))
+    codegen::lower_root(&root)
 }
 
 #[cfg(test)]
@@ -66,7 +66,9 @@ mod tests {
         let root: UiRoot = syn::parse_str(src).expect("parse nested ui!");
         assert_eq!(root.nodes.len(), 1);
 
-        let ast::UiElement::Component(col) = &root.nodes[0];
+        let ast::UiElement::Component(col) = &root.nodes[0] else {
+            panic!("expected Column component");
+        };
         assert!(col.positional_args.is_empty());
         assert_eq!(col.props.len(), 2);
         assert_eq!(col.props[0].name, "spacing");
@@ -79,13 +81,17 @@ mod tests {
         let children = col.children.as_ref().expect("column children");
         assert_eq!(children.children.len(), 2);
 
-        let ast::UiElement::Component(text) = &children.children[0];
+        let ast::UiElement::Component(text) = &children.children[0] else {
+            panic!("expected TextNode component");
+        };
         assert_eq!(text.positional_args.len(), 1);
         assert_eq!(text.props.len(), 1);
         assert_eq!(text.props[0].name, "style");
         assert!(text.key.is_some());
 
-        let ast::UiElement::Component(row) = &children.children[1];
+        let ast::UiElement::Component(row) = &children.children[1] else {
+            panic!("expected Row component");
+        };
         assert_eq!(row.path.segments.len(), 3);
         let row_children = row.children.as_ref().expect("row children");
         assert_eq!(row_children.children.len(), 3);
@@ -95,7 +101,9 @@ mod tests {
     fn parses_path_expressions_as_positional_args() {
         let src = "SplitPane(Direction::Horizontal, 0.5, divider_size: 1)";
         let root: UiRoot = syn::parse_str(src).expect("parse SplitPane with path positional arg");
-        let ast::UiElement::Component(split) = &root.nodes[0];
+        let ast::UiElement::Component(split) = &root.nodes[0] else {
+            panic!("expected SplitPane component");
+        };
         assert_eq!(split.positional_args.len(), 2);
         assert_eq!(split.props.len(), 1);
         assert_eq!(split.props[0].name, "divider_size");
@@ -164,5 +172,151 @@ mod tests {
                 "span for `{ident}` must be preserved identically in lowered output"
             );
         }
+    }
+
+    fn collect_with_scope_literals(stream: TokenStream, out: &mut Vec<String>) {
+        let tokens: Vec<TokenTree> = stream.into_iter().collect();
+        for (i, tt) in tokens.iter().enumerate() {
+            match tt {
+                TokenTree::Ident(ident) if ident == "with_scope" => {
+                    if let Some(TokenTree::Group(group)) = tokens.get(i + 1) {
+                        out.push(group.stream().to_string());
+                    }
+                }
+                TokenTree::Group(group) => {
+                    collect_with_scope_literals(group.stream(), out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn parses_if_else_if_else_match_and_for_ast() {
+        let src = r#"
+            Column {
+                if cond_a {
+                    TextNode("A")
+                } else if let Some(v) = opt_val {
+                    TextNode(v)
+                } else {
+                    TextNode("Fallback")
+                }
+
+                match mode {
+                    Mode::Edit | Mode::Create => {
+                        TextNode("Editing")
+                        Spacer
+                    }
+                    Mode::Preview(n) if n > 0 => TextNode("Positive"),
+                    Mode::Preview(_) => {}
+                }
+
+                for (idx, item) in items.iter().enumerate() {
+                    Row(key: idx) {
+                        TextNode(item.clone())
+                    }
+                }
+            }
+        "#;
+
+        let root: UiRoot = syn::parse_str(src).expect("parse control flow ui!");
+        assert_eq!(root.nodes.len(), 1);
+        let ast::UiElement::Component(col) = &root.nodes[0] else {
+            panic!("expected root Column");
+        };
+        let children = col.children.as_ref().expect("column children");
+        assert_eq!(children.children.len(), 3);
+        assert!(matches!(children.children[0], ast::UiElement::If(_)));
+        assert!(matches!(children.children[1], ast::UiElement::Match(_)));
+        assert!(matches!(children.children[2], ast::UiElement::For(_)));
+    }
+
+    #[test]
+    fn assigns_distinct_compile_time_scopes_to_all_conditional_branches() {
+        let src = r#"
+            Column {
+                if a {
+                    Input(label: "if_then")
+                } else if b {
+                    Input(label: "else_if")
+                } else {
+                    Input(label: "else")
+                }
+
+                match state {
+                    0 => { Input(label: "arm0") }
+                    1 => Input(label: "arm1"),
+                    _ => { Input(label: "arm2") }
+                }
+
+                for x in items {
+                    Input(label: x)
+                }
+            }
+        "#;
+
+        let input_stream = TokenStream::from_str(src).expect("lex control flow");
+        let output_stream = expand_ui(input_stream).expect("expand control flow");
+
+        let mut scopes = Vec::new();
+        collect_with_scope_literals(output_stream, &mut scopes);
+
+        assert_eq!(
+            scopes,
+            vec!["1u16", "2u16", "3u16", "4u16", "5u16", "6u16", "7u16"]
+        );
+    }
+
+    #[test]
+    fn preserves_spans_on_control_flow_expressions_and_patterns() {
+        let src = r#"
+            Column {
+                if my_cond_var {
+                    TextNode("yes")
+                }
+                match my_match_var {
+                    my_pat_binding if my_guard_var => {
+                        TextNode(my_pat_binding)
+                    }
+                    _ => {}
+                }
+                for my_loop_item in my_iter_source {
+                    TextNode(my_loop_item)
+                }
+            }
+        "#;
+
+        let input_stream = TokenStream::from_str(src).expect("lex input");
+        let output_stream = expand_ui(input_stream.clone()).expect("expand ui!");
+
+        for ident in [
+            "my_cond_var",
+            "my_match_var",
+            "my_guard_var",
+            "my_iter_source",
+        ] {
+            let mut in_spans = Vec::new();
+            let mut out_spans = Vec::new();
+            collect_ident_spans(input_stream.clone(), ident, &mut in_spans);
+            collect_ident_spans(output_stream.clone(), ident, &mut out_spans);
+            assert_eq!(in_spans.len(), 1);
+            assert_eq!(
+                out_spans, in_spans,
+                "span for `{ident}` must be preserved identically"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_comma_after_unbraced_match_arm() {
+        let src = r#"
+            match mode {
+                0 => TextNode("zero")
+                1 => TextNode("one")
+            }
+        "#;
+        let err = syn::parse_str::<UiRoot>(src).expect_err("missing comma in match arm must fail");
+        assert!(err.to_string().contains("expected `,` after match arm"));
     }
 }
