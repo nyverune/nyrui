@@ -1,7 +1,7 @@
 //! Integration tests verifying `ui!` macro parity with manual builder chains
 //! (**RFC-0001 §3.2 and §5.1**).
 
-use nyrui_core::component::{Component, ComponentContext, RenderContext};
+use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
 use nyrui_core::id::{Key, NodeKey};
 use nyrui_core::layout::{
     Alignment, Column, Constraint, Container, Direction, Flex, Grid, Padding, Row, ScrollArea,
@@ -821,4 +821,812 @@ fn raw_identifier_props_including_r_key_pass_through_to_builder() {
         .with_key("reconcile_key");
 
     assert_ui_node_parity(&from_macro, &from_builder);
+}
+
+// -----------------------------------------------------------------------------
+// 6. Control Flow: `if`/`else`, `match`, `for` & Compile-Time Branch Scope Isolation
+// -----------------------------------------------------------------------------
+
+#[derive(Props, Clone, Debug, PartialEq)]
+struct TrackedInputProps {
+    pub label: SharedStr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LifecycleEvent {
+    Mount { instance_id: usize, label: String },
+    Unmount { instance_id: usize, label: String },
+}
+
+#[derive(Default)]
+struct LifecycleLog {
+    next_id: Cell<usize>,
+    events: std::cell::RefCell<Vec<LifecycleEvent>>,
+}
+
+impl LifecycleLog {
+    fn next_instance_id(&self) -> usize {
+        let id = self.next_id.get() + 1;
+        self.next_id.set(id);
+        id
+    }
+
+    fn record(&self, event: LifecycleEvent) {
+        self.events.borrow_mut().push(event);
+    }
+
+    fn take_events(&self) -> Vec<LifecycleEvent> {
+        std::mem::take(&mut *self.events.borrow_mut())
+    }
+}
+
+thread_local! {
+    static TRACKED_LOG: LifecycleLog = LifecycleLog::default();
+}
+
+fn reset_tracked_log() {
+    TRACKED_LOG.with(|log| {
+        log.next_id.set(0);
+        log.events.borrow_mut().clear();
+    });
+}
+
+fn take_tracked_events() -> Vec<LifecycleEvent> {
+    TRACKED_LOG.with(LifecycleLog::take_events)
+}
+
+#[derive(Copy, Clone, Debug)]
+struct BumpEdits(u32);
+
+struct TrackedInput {
+    instance_id: usize,
+    label: SharedStr,
+    edits: u32,
+}
+
+impl TrackedInput {
+    #[allow(clippy::new_ret_no_self)]
+    fn new() -> TrackedInputBuilder {
+        TrackedInputBuilder {
+            inner: TrackedInputProps::builder(),
+        }
+    }
+}
+
+struct TrackedInputBuilder {
+    inner: TrackedInputPropsBuilder<__TrackedInputPropsBuilderUnset>,
+}
+
+struct TrackedInputReadyBuilder {
+    inner: TrackedInputPropsBuilder<SharedStr>,
+}
+
+impl TrackedInputBuilder {
+    fn label(self, value: impl Into<SharedStr>) -> TrackedInputReadyBuilder {
+        TrackedInputReadyBuilder {
+            inner: self.inner.label(value),
+        }
+    }
+}
+
+impl TrackedInputReadyBuilder {
+    fn into_node(self) -> UiNode {
+        UiNode::component_of::<TrackedInput>(self.inner.build())
+    }
+}
+
+impl Component for TrackedInput {
+    type Props = TrackedInputProps;
+    type Message = BumpEdits;
+
+    fn create(props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        let instance_id = TRACKED_LOG.with(LifecycleLog::next_instance_id);
+        Self {
+            instance_id,
+            label: props.label.clone(),
+            edits: 0,
+        }
+    }
+
+    fn update_props(
+        &mut self,
+        new_props: &Self::Props,
+        _ctx: &mut ComponentContext<Self>,
+    ) -> ShouldRender {
+        if self.label != new_props.label {
+            self.label = new_props.label.clone();
+            ShouldRender::Yes
+        } else {
+            ShouldRender::No
+        }
+    }
+
+    fn update(&mut self, msg: Self::Message, _ctx: &mut ComponentContext<Self>) -> ShouldRender {
+        self.edits += msg.0;
+        ShouldRender::Yes
+    }
+
+    fn on_mount(&mut self, _ctx: &mut ComponentContext<Self>) {
+        TRACKED_LOG.with(|log| {
+            log.record(LifecycleEvent::Mount {
+                instance_id: self.instance_id,
+                label: self.label.as_str().to_owned(),
+            });
+        });
+    }
+
+    fn on_unmount(&mut self, _ctx: &mut ComponentContext<Self>) {
+        TRACKED_LOG.with(|log| {
+            log.record(LifecycleEvent::Unmount {
+                instance_id: self.instance_id,
+                label: self.label.as_str().to_owned(),
+            });
+        });
+    }
+
+    fn render(&self, props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
+        ui! {
+            TextNode(format!("{}#{}[{}]", props.label, self.instance_id, self.edits))
+        }
+    }
+}
+
+#[derive(Props, Clone)]
+struct IfElseSwitchHostProps {
+    pub editing: Signal<bool>,
+    pub shared_key: bool,
+}
+
+struct IfElseSwitchHost;
+
+impl Component for IfElseSwitchHost {
+    type Props = IfElseSwitchHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let editing = props.editing.get(ctx);
+        if props.shared_key {
+            ui! {
+                Column {
+                    if editing {
+                        TrackedInput(key: "shared", label: "Edit")
+                    } else {
+                        TrackedInput(key: "shared", label: "View")
+                    }
+                }
+            }
+        } else {
+            ui! {
+                Column {
+                    if editing {
+                        TrackedInput(label: "Edit")
+                    } else {
+                        TrackedInput(label: "View")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn if_else_branches_with_identical_component_types_do_not_alias_state() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let editing = runtime.reactive_graph.create_signal(true);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<IfElseSwitchHost>(
+        IfElseSwitchHostProps::builder()
+            .editing(editing)
+            .shared_key(false)
+            .build(),
+        NodeKey::explicit("host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let edit_input_id = runtime.arena.get(col_id).expect("col").children[0];
+    assert_eq!(
+        take_tracked_events(),
+        vec![LifecycleEvent::Mount {
+            instance_id: 1,
+            label: String::from("Edit"),
+        }]
+    );
+
+    // Mutate local state on the `if` branch instance (edits = 5).
+    runtime.send_message(edit_input_id, BumpEdits(5));
+    runtime.invalidate(edit_input_id);
+    runtime.flush();
+
+    let buf_edit = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render edit branch");
+    assert_eq!(buffer_to_string(&buf_edit).trim_end(), "Edit#1[5]");
+
+    // Switch to `else` branch containing the exact same `TrackedInput` component type:
+    // distinct compile-time `scope: u16` must unmount #1 and mount a fresh instance #2 with edits=0.
+    editing.set(&runtime, false);
+    runtime.flush();
+
+    let view_input_id = runtime.arena.get(col_id).expect("col").children[0];
+    assert_ne!(
+        edit_input_id, view_input_id,
+        "switching if/else branches must not reuse positional component NodeId"
+    );
+    assert!(
+        !runtime.arena.contains(edit_input_id),
+        "previous branch instance must be unmounted"
+    );
+    assert_eq!(
+        take_tracked_events(),
+        vec![
+            LifecycleEvent::Mount {
+                instance_id: 2,
+                label: String::from("View"),
+            },
+            LifecycleEvent::Unmount {
+                instance_id: 1,
+                label: String::from("Edit"),
+            },
+        ]
+    );
+
+    let buf_view = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render view branch");
+    assert_eq!(buffer_to_string(&buf_view).trim_end(), "View#2[0]");
+
+    // Switching back to `if` mounts a fresh instance #3 rather than reviving stale state.
+    editing.set(&runtime, true);
+    runtime.flush();
+
+    let edit_input_id_2 = runtime.arena.get(col_id).expect("col").children[0];
+    assert_ne!(edit_input_id_2, view_input_id);
+    assert_ne!(edit_input_id_2, edit_input_id);
+    let buf_edit_2 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render remounted edit branch");
+    assert_eq!(buffer_to_string(&buf_edit_2).trim_end(), "Edit#3[0]");
+}
+
+#[test]
+fn explicit_shared_key_across_if_else_branches_intentionally_preserves_state() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let editing = runtime.reactive_graph.create_signal(true);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<IfElseSwitchHost>(
+        IfElseSwitchHostProps::builder()
+            .editing(editing)
+            .shared_key(true)
+            .build(),
+        NodeKey::explicit("host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let shared_id = runtime.arena.get(col_id).expect("col").children[0];
+    runtime.send_message(shared_id, BumpEdits(7));
+    runtime.flush();
+
+    // Switching branches with an explicit shared `key: "shared"` preserves instance & local edits.
+    editing.set(&runtime, false);
+    runtime.flush();
+
+    let after_id = runtime.arena.get(col_id).expect("col").children[0];
+    assert_eq!(shared_id, after_id);
+    let buf = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render shared key branch");
+    assert_eq!(buffer_to_string(&buf).trim_end(), "View#1[7]");
+}
+
+#[derive(Props, Clone)]
+struct TopLevelIfHostProps {
+    pub flag: Signal<bool>,
+}
+
+struct TopLevelIfHost;
+
+impl Component for TopLevelIfHost {
+    type Props = TopLevelIfHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let flag = props.flag.get(ctx);
+        ui! {
+            if flag {
+                TrackedInput(label: "Same")
+            } else {
+                TrackedInput(label: "Same")
+            }
+        }
+    }
+}
+
+#[test]
+fn top_level_if_else_with_identical_props_does_not_alias_state() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let flag = runtime.reactive_graph.create_signal(true);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<TopLevelIfHost>(
+        TopLevelIfHostProps::builder().flag(flag).build(),
+        NodeKey::explicit("host"),
+    ));
+
+    let first_id = runtime.arena.get(host).expect("host").children[0];
+    runtime.send_message(first_id, BumpEdits(3));
+    runtime.invalidate(first_id);
+    runtime.flush();
+
+    let buf1 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render first");
+    assert_eq!(buffer_to_string(&buf1).trim_end(), "Same#1[3]");
+
+    // Even with identical component type AND identical props, switching branches remounts cleanly.
+    flag.set(&runtime, false);
+    runtime.flush();
+
+    let second_id = runtime.arena.get(host).expect("host").children[0];
+    assert_ne!(first_id, second_id);
+    let buf2 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render second");
+    assert_eq!(buffer_to_string(&buf2).trim_end(), "Same#2[0]");
+}
+
+#[derive(Props, Clone)]
+struct OptionalBannerHostProps {
+    pub show_banner: Signal<bool>,
+    pub user: Signal<Option<SharedStr>>,
+}
+
+struct OptionalBannerHost;
+
+impl Component for OptionalBannerHost {
+    type Props = OptionalBannerHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let show_banner = props.show_banner.get(ctx);
+        let user = props.user.get(ctx);
+        ui! {
+            Column {
+                if show_banner {
+                    TextNode("Banner 1")
+                    TextNode("Banner 2")
+                }
+                if let Some(name) = user {
+                    TextNode(format!("Hi {name}"))
+                } else if show_banner {
+                    TextNode("Guest Banner")
+                } else {
+                    TextNode("Guest")
+                }
+                TrackedInput(label: "Footer")
+            }
+        }
+    }
+}
+
+#[test]
+fn if_without_else_and_else_if_let_preserve_following_sibling_state() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let show_banner = runtime.reactive_graph.create_signal(true);
+    let user = runtime
+        .reactive_graph
+        .create_signal(Some(SharedStr::from("Ada")));
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<OptionalBannerHost>(
+        OptionalBannerHostProps::builder()
+            .show_banner(show_banner)
+            .user(user)
+            .build(),
+        NodeKey::explicit("host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let footer_id = *runtime
+        .arena
+        .get(col_id)
+        .expect("col")
+        .children
+        .last()
+        .expect("footer");
+
+    runtime.send_message(footer_id, BumpEdits(4));
+    runtime.invalidate(footer_id);
+    runtime.flush();
+
+    let buf1 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 4)
+        .expect("render with banner");
+    let text1 = buffer_to_string(&buf1);
+    let lines1: Vec<&str> = text1.lines().map(str::trim_end).collect();
+    assert_eq!(
+        lines1,
+        vec!["Banner 1", "Banner 2", "Hi Ada", "Footer#1[4]"]
+    );
+
+    // Toggle banner off & clear user: Footer must keep its exact NodeId and edits=4.
+    runtime.batch(|cx| {
+        show_banner.set(cx, false);
+        user.set(cx, None);
+    });
+
+    let footer_id_after = *runtime
+        .arena
+        .get(col_id)
+        .expect("col")
+        .children
+        .last()
+        .expect("footer after toggle");
+    assert_eq!(
+        footer_id, footer_id_after,
+        "sibling after optional `if` must preserve NodeId and state"
+    );
+
+    let buf2 = renderer
+        .render_to_buffer(&mut runtime, host, 16, 2)
+        .expect("render without banner");
+    let text2 = buffer_to_string(&buf2);
+    let lines2: Vec<&str> = text2.lines().map(str::trim_end).collect();
+    assert_eq!(lines2, vec!["Guest", "Footer#1[4]"]);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ViewMode {
+    Edit,
+    Create,
+    Inspect(i32),
+    Hidden,
+}
+
+#[derive(Props, Clone)]
+struct MatchHostProps {
+    pub mode: Signal<ViewMode>,
+}
+
+struct MatchHost;
+
+impl Component for MatchHost {
+    type Props = MatchHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let mode = props.mode.get(ctx);
+        ui! {
+            Column {
+                match mode {
+                    ViewMode::Edit | ViewMode::Create => {
+                        TrackedInput(label: "Editor")
+                    }
+                    ViewMode::Inspect(n) if n > 0 => TrackedInput(label: "Inspector"),
+                    ViewMode::Inspect(_) => {
+                        TextNode("Empty Inspect")
+                        TextNode("Details")
+                    }
+                    ViewMode::Hidden => {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn match_arms_isolate_branch_scopes_and_support_guards_or_patterns_and_empty_arms() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let mode = runtime.reactive_graph.create_signal(ViewMode::Edit);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<MatchHost>(
+        MatchHostProps::builder().mode(mode).build(),
+        NodeKey::explicit("match_host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let editor_id = runtime.arena.get(col_id).expect("col").children[0];
+    runtime.send_message(editor_id, BumpEdits(2));
+    runtime.flush();
+
+    // Switching `Edit -> Create` stays in the SAME or-pattern arm: preserves NodeId & state.
+    mode.set(&runtime, ViewMode::Create);
+    runtime.flush();
+    assert_eq!(
+        runtime.arena.get(col_id).expect("col").children[0],
+        editor_id
+    );
+
+    // Switching to guarded arm `Inspect(1)` (also `TrackedInput`) must NOT alias state.
+    mode.set(&runtime, ViewMode::Inspect(1));
+    runtime.flush();
+    let inspector_id = runtime.arena.get(col_id).expect("col").children[0];
+    assert_ne!(editor_id, inspector_id);
+    assert!(!runtime.arena.contains(editor_id));
+
+    let buf_inspect = renderer
+        .render_to_buffer(&mut runtime, host, 18, 1)
+        .expect("render guarded match arm");
+    assert_eq!(buffer_to_string(&buf_inspect).trim_end(), "Inspector#2[0]");
+
+    // Switching to fallback `Inspect(0)` renders multi-child arm.
+    mode.set(&runtime, ViewMode::Inspect(0));
+    runtime.flush();
+    let buf_fallback = renderer
+        .render_to_buffer(&mut runtime, host, 18, 2)
+        .expect("render multi-child match arm");
+    let text_fallback = buffer_to_string(&buf_fallback);
+    let lines: Vec<&str> = text_fallback.lines().map(str::trim_end).collect();
+    assert_eq!(lines, vec!["Empty Inspect", "Details"]);
+
+    // Switching to empty arm `Hidden => {}` unmounts all children cleanly.
+    mode.set(&runtime, ViewMode::Hidden);
+    runtime.flush();
+    assert!(runtime.arena.get(col_id).expect("col").children.is_empty());
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListEntry {
+    id: u64,
+    name: SharedStr,
+    active: bool,
+}
+
+#[derive(Props, Clone)]
+struct ForLoopHostProps {
+    pub items: Signal<Vec<ListEntry>>,
+    pub keyed: bool,
+}
+
+struct ForLoopHost;
+
+impl Component for ForLoopHost {
+    type Props = ForLoopHostProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let items = props.items.get(ctx);
+        if props.keyed {
+            ui! {
+                Column {
+                    for entry in &items {
+                        TrackedInput(key: entry.id, label: entry.name.clone())
+                    }
+                    TrackedInput(label: "Tail")
+                }
+            }
+        } else {
+            ui! {
+                Column {
+                    for entry in &items {
+                        if entry.active {
+                            TrackedInput(label: format!("ON:{}", entry.name))
+                        } else {
+                            TrackedInput(label: format!("OFF:{}", entry.name))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn for_loop_preserves_keyed_state_on_reorder_and_keeps_following_sibling_stable() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let items = runtime.reactive_graph.create_signal(vec![
+        ListEntry {
+            id: 10,
+            name: SharedStr::from("A"),
+            active: true,
+        },
+        ListEntry {
+            id: 20,
+            name: SharedStr::from("B"),
+            active: true,
+        },
+        ListEntry {
+            id: 30,
+            name: SharedStr::from("C"),
+            active: true,
+        },
+    ]);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<ForLoopHost>(
+        ForLoopHostProps::builder().items(items).keyed(true).build(),
+        NodeKey::explicit("for_host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let initial = runtime.arena.get(col_id).expect("col").children.clone();
+    assert_eq!(initial.len(), 4);
+    let (id_a, id_b, id_c, id_tail) = (initial[0], initial[1], initial[2], initial[3]);
+
+    runtime.send_message(id_a, BumpEdits(1));
+    runtime.send_message(id_b, BumpEdits(2));
+    runtime.send_message(id_c, BumpEdits(3));
+    runtime.send_message(id_tail, BumpEdits(9));
+    runtime.flush();
+
+    // Reorder `[A, B, C] -> [C, A, B]` — keyed NodeIds & edits travel with their keys.
+    items.set(
+        &runtime,
+        vec![
+            ListEntry {
+                id: 30,
+                name: SharedStr::from("C"),
+                active: true,
+            },
+            ListEntry {
+                id: 10,
+                name: SharedStr::from("A"),
+                active: true,
+            },
+            ListEntry {
+                id: 20,
+                name: SharedStr::from("B"),
+                active: true,
+            },
+        ],
+    );
+    runtime.flush();
+
+    let reordered = runtime.arena.get(col_id).expect("col").children.clone();
+    assert_eq!(reordered, vec![id_c, id_a, id_b, id_tail]);
+
+    let buf = renderer
+        .render_to_buffer(&mut runtime, host, 16, 4)
+        .expect("render reordered list");
+    let text = buffer_to_string(&buf);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    assert_eq!(lines, vec!["C#3[3]", "A#1[1]", "B#2[2]", "Tail#4[9]"]);
+
+    // Shrink loop to empty: `Tail` sibling after the `for` loop MUST preserve NodeId & edits=9.
+    items.set(&runtime, Vec::new());
+    runtime.flush();
+    assert_eq!(
+        runtime.arena.get(col_id).expect("col").children,
+        vec![id_tail]
+    );
+
+    let buf_empty = renderer
+        .render_to_buffer(&mut runtime, host, 16, 1)
+        .expect("render empty loop with stable tail");
+    assert_eq!(buffer_to_string(&buf_empty).trim_end(), "Tail#4[9]");
+}
+
+#[test]
+fn for_loop_with_nested_if_else_isolates_branch_state_per_iteration() {
+    reset_tracked_log();
+
+    let mut runtime = Runtime::new();
+    let renderer = RatatuiRenderer::new();
+    let items = runtime.reactive_graph.create_signal(vec![
+        ListEntry {
+            id: 1,
+            name: SharedStr::from("X"),
+            active: true,
+        },
+        ListEntry {
+            id: 2,
+            name: SharedStr::from("Y"),
+            active: true,
+        },
+    ]);
+
+    let host = runtime.mount_root(ComponentDescriptor::of::<ForLoopHost>(
+        ForLoopHostProps::builder()
+            .items(items)
+            .keyed(false)
+            .build(),
+        NodeKey::explicit("nested_for_host"),
+    ));
+
+    let col_id = runtime.arena.get(host).expect("host").children[0];
+    let initial = runtime.arena.get(col_id).expect("col").children.clone();
+    assert_eq!(initial.len(), 2);
+    let (id_x, id_y) = (initial[0], initial[1]);
+
+    runtime.send_message(id_x, BumpEdits(5));
+    runtime.send_message(id_y, BumpEdits(8));
+    runtime.flush();
+
+    // Flip only item 0 (`X`) from `active: true` -> `active: false`.
+    // Item 0 must remount with fresh edits=0 (different branch scope), while Item 1 (`Y`)
+    // preserves its exact NodeId and edits=8!
+    items.set(
+        &runtime,
+        vec![
+            ListEntry {
+                id: 1,
+                name: SharedStr::from("X"),
+                active: false,
+            },
+            ListEntry {
+                id: 2,
+                name: SharedStr::from("Y"),
+                active: true,
+            },
+        ],
+    );
+    runtime.flush();
+
+    let updated = runtime.arena.get(col_id).expect("col").children.clone();
+    assert_eq!(updated.len(), 2);
+    assert_ne!(updated[0], id_x, "toggled loop item must not alias state");
+    assert_eq!(updated[1], id_y, "untoggled loop item must preserve state");
+
+    let buf = renderer
+        .render_to_buffer(&mut runtime, host, 16, 2)
+        .expect("render nested for/if");
+    let text = buffer_to_string(&buf);
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    assert_eq!(lines, vec!["OFF:X#3[0]", "ON:Y#2[8]"]);
+}
+
+#[test]
+fn top_level_for_and_empty_control_flow_blocks_expand_cleanly() {
+    let nums = [1u32, 2, 3];
+    let frag = ui! {
+        for n in nums {
+            TextNode(format!("item-{n}"), key: u64::from(n))
+        }
+    };
+
+    let expected = UiNode::fragment([
+        TextNode::new("item-1").with_key(1u64).into_node(),
+        TextNode::new("item-2").with_key(2u64).into_node(),
+        TextNode::new("item-3").with_key(3u64).into_node(),
+    ]);
+    assert_ui_node_parity(&frag, &expected);
+
+    let empty_if = ui! {
+        if true {}
+    };
+    assert_ui_node_parity(&empty_if, &UiNode::empty());
+
+    let empty_if_else = ui! {
+        if false {} else {}
+    };
+    assert_ui_node_parity(&empty_if_else, &UiNode::empty());
+
+    let empty_for = ui! {
+        for _n in 0..3 {}
+    };
+    assert_ui_node_parity(&empty_for, &UiNode::empty());
 }

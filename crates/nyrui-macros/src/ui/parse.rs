@@ -1,10 +1,13 @@
 //! Deterministic `syn` parser for the `ui!` grammar (**RFC-0001 §5.1**).
 
-use crate::ui::ast::{ChildrenBlock, ComponentNode, KeyArg, PropArg, UiElement, UiRoot};
+use crate::ui::ast::{
+    ChildrenBlock, ComponentNode, ElseBranch, ForNode, IfNode, KeyArg, MatchArm, MatchArmBody,
+    MatchNode, PropArg, UiElement, UiRoot,
+};
 
 use syn::{
-    AngleBracketedGenericArguments, Expr, Ident, Path, PathArguments, PathSegment, Result, Token,
-    braced,
+    AngleBracketedGenericArguments, Attribute, Expr, Ident, Pat, Path, PathArguments, PathSegment,
+    Result, Token, braced,
     ext::IdentExt,
     parenthesized,
     parse::{Parse, ParseStream},
@@ -14,17 +17,141 @@ use syn::{
 
 impl Parse for UiRoot {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let mut nodes = Vec::new();
-        while !input.is_empty() {
-            nodes.push(input.parse()?);
-        }
+        let nodes = parse_element_list(input)?;
         Ok(Self { nodes })
     }
 }
 
+fn parse_element_list(input: ParseStream<'_>) -> Result<Vec<UiElement>> {
+    let mut nodes = Vec::new();
+    while !input.is_empty() {
+        nodes.push(input.parse()?);
+    }
+    Ok(nodes)
+}
+
 impl Parse for UiElement {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        input.parse::<ComponentNode>().map(Self::Component)
+        if input.peek(Token![if]) {
+            input.parse::<IfNode>().map(Self::If)
+        } else if input.peek(Token![match]) {
+            input.parse::<MatchNode>().map(Self::Match)
+        } else if input.peek(Token![for]) {
+            input.parse::<ForNode>().map(Self::For)
+        } else {
+            input.parse::<ComponentNode>().map(Self::Component)
+        }
+    }
+}
+
+impl Parse for IfNode {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let if_token: Token![if] = input.parse()?;
+        let cond = Expr::parse_without_eager_brace(input)?;
+
+        let content;
+        let _then_brace = braced!(content in input);
+        let then_branch = parse_element_list(&content)?;
+
+        let else_branch = if input.peek(Token![else]) {
+            let else_token: Token![else] = input.parse()?;
+            let branch = if input.peek(Token![if]) {
+                ElseBranch::ElseIf(Box::new(input.parse::<IfNode>()?))
+            } else {
+                let else_content;
+                let _else_brace = braced!(else_content in input);
+                ElseBranch::Block(parse_element_list(&else_content)?)
+            };
+            Some((else_token, branch))
+        } else {
+            None
+        };
+
+        Ok(Self {
+            if_token,
+            cond,
+            then_branch,
+            else_branch,
+        })
+    }
+}
+
+impl Parse for MatchNode {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let match_token: Token![match] = input.parse()?;
+        let expr = Expr::parse_without_eager_brace(input)?;
+
+        let content;
+        let _brace_token = braced!(content in input);
+
+        let mut arms = Vec::new();
+        while !content.is_empty() {
+            let attrs = content.call(Attribute::parse_outer)?;
+            let pat = Pat::parse_multi_with_leading_vert(&content)?;
+            let guard = if content.peek(Token![if]) {
+                let if_token: Token![if] = content.parse()?;
+                let guard_expr: Expr = content.parse()?;
+                Some((if_token, Box::new(guard_expr)))
+            } else {
+                None
+            };
+            let fat_arrow_token: Token![=>] = content.parse()?;
+
+            let (body, ends_with_brace) = if content.peek(token::Brace) {
+                let arm_content;
+                let _arm_brace = braced!(arm_content in content);
+                let nodes = parse_element_list(&arm_content)?;
+                (MatchArmBody::Block(nodes), true)
+            } else {
+                let elem: UiElement = content.parse()?;
+                let has_trailing_brace = match &elem {
+                    UiElement::If(_) | UiElement::Match(_) | UiElement::For(_) => true,
+                    UiElement::Component(comp) => comp.children.is_some(),
+                };
+                (MatchArmBody::Single(Box::new(elem)), has_trailing_brace)
+            };
+
+            if content.peek(Token![,]) {
+                let _comma: Token![,] = content.parse()?;
+            } else if !content.is_empty() && !ends_with_brace {
+                return Err(content.error("expected `,` after match arm"));
+            }
+
+            arms.push(MatchArm {
+                attrs,
+                pat,
+                guard,
+                fat_arrow_token,
+                body,
+            });
+        }
+
+        Ok(Self {
+            match_token,
+            expr,
+            arms,
+        })
+    }
+}
+
+impl Parse for ForNode {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let for_token: Token![for] = input.parse()?;
+        let pat = Pat::parse_single(input)?;
+        let in_token: Token![in] = input.parse()?;
+        let iter = Expr::parse_without_eager_brace(input)?;
+
+        let content;
+        let _brace_token = braced!(content in input);
+        let body = parse_element_list(&content)?;
+
+        Ok(Self {
+            for_token,
+            pat,
+            in_token,
+            iter,
+            body,
+        })
     }
 }
 
@@ -97,10 +224,7 @@ impl Parse for ComponentNode {
                 ));
             }
 
-            let mut child_nodes = Vec::new();
-            while !content.is_empty() {
-                child_nodes.push(content.parse()?);
-            }
+            let child_nodes = parse_element_list(&content)?;
 
             Some(ChildrenBlock {
                 brace_token,
@@ -140,7 +264,7 @@ fn parse_component_path(input: ParseStream<'_>) -> Result<Path> {
         } else if input.peek(Ident) {
             input.parse::<Ident>()?
         } else {
-            return Err(input.error("expected component name"));
+            return Err(input.error("expected component name, `if`, `match`, or `for`"));
         };
 
         let arguments = if is_turbofish_start(input) {

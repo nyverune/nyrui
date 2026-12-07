@@ -193,6 +193,11 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - **Named Properties:** `name: expr` pairs lower to `.name(expr)` in declaration order.
 /// - **Keys:** `key: expr` attaches an explicit reconciliation identity via `.with_key(expr)`.
 /// - **Children:** Braced `{ ... }` children lower to `.children(...)` using stack-backed `Children`.
+/// - **Control Flow:** Supports native Rust `if` / `else if` / `else` (including `if let`),
+///   `match` (with or-patterns, guards, and braced or single-element arms), and `for pat in iter`
+///   inside child lists or at the root. Each syntactic conditional branch receives a distinct
+///   compile-time `scope: u16` so positional nodes across branches never alias state during
+///   reconciliation (**RFC-0001 §6.3**).
 /// - **Fragments & Empty:** Empty `ui! {}` lowers to `UiNode::empty()`; multiple top-level
 ///   components lower to `UiNode::fragment([...])`.
 ///
@@ -203,13 +208,22 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// use nyrui_core::node::{TextNode, UiNode};
 /// use nyrui_macros::ui;
 ///
+/// let is_authenticated = true;
+/// let projects = [(1u64, "Alpha"), (2u64, "Beta")];
+///
 /// let tree: UiNode = ui! {
 ///     Column(spacing: 1, padding: Padding::horizontal(2), key: "dashboard") {
 ///         TextNode("Nyrui Dashboard")
-///         Row {
-///             TextNode("Left")
-///             Spacer
-///             TextNode("Right")
+///         if is_authenticated {
+///             Row {
+///                 TextNode("Authenticated")
+///                 Spacer
+///             }
+///         } else {
+///             TextNode("Guest")
+///         }
+///         for (id, name) in projects {
+///             TextNode(name, key: id)
 ///         }
 ///     }
 /// };
@@ -267,6 +281,38 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// use nyrui_macros::ui;
 ///
 /// let _ = ui! { Spacer(key: vec![1u8, 2u8]) };
+/// ```
+///
+/// Non-exhaustive `match` blocks fail to compile with standard Rust exhaustiveness checking:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::TextNode;
+/// use nyrui_macros::ui;
+///
+/// enum Mode {
+///     Edit,
+///     View,
+/// }
+///
+/// let mode = Mode::Edit;
+/// let _ = ui! {
+///     match mode {
+///         Mode::Edit => { TextNode("Edit") }
+///     }
+/// };
+/// ```
+///
+/// Non-boolean `if` conditions fail to compile at the condition's exact span:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::TextNode;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! {
+///     if 42 {
+///         TextNode("Nope")
+///     }
+/// };
 /// ```
 #[proc_macro]
 pub fn ui(input: TokenStream) -> TokenStream {
