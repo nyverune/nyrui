@@ -1,5 +1,6 @@
 //! Abstract syntax tree for the `ui!` declarative macro (**RFC-0001 §5.1 and §6.3**).
 
+use proc_macro2::Span;
 use syn::{Attribute, Expr, Ident, Pat, Path, Token, token};
 
 /// Top-level input passed to `ui! { ... }`, containing zero or more sibling nodes.
@@ -53,11 +54,32 @@ pub struct KeyArg {
     pub value: Expr,
 }
 
-/// A braced `{ ...children... }` block attached to a component invocation.
+/// A braced `{ ...children / slots... }` block attached to a component invocation.
 #[derive(Debug)]
 pub struct ChildrenBlock {
     pub brace_token: token::Brace,
+    /// Default slot children placed directly inside `{ ... }`.
     pub children: Vec<UiElement>,
+    /// Named (`slot header { ... }`) and scoped (`slot row |item: &T| { ... }`) slots.
+    pub slots: Vec<SlotNode>,
+}
+
+/// A named or scoped slot inside a component's `{ ... }` body (**RFC-0001 §5.3**).
+#[derive(Debug)]
+pub struct SlotNode {
+    /// Slot name identifier (`header` -> `.slot_header(...)`).
+    pub name: Ident,
+    /// Optional scoped slot closure parameters (`|item: &RowData|`).
+    pub scoped: Option<ScopedSlotParams>,
+    /// Declarative UI elements rendered inside the slot body.
+    pub body: Vec<UiElement>,
+}
+
+/// Closure parameter list for a scoped slot (`slot row |item: &RowData| { ... }`).
+#[derive(Debug)]
+pub struct ScopedSlotParams {
+    pub pipe_span: Span,
+    pub params: Vec<Pat>,
 }
 
 /// A conditional `if cond { ... } [else if ... | else { ... }]` block inside `ui!`.

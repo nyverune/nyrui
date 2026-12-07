@@ -192,7 +192,10 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - **Positional Arguments:** Leading unnamed expressions pass directly to `ComponentName::new(...)`.
 /// - **Named Properties:** `name: expr` pairs lower to `.name(expr)` in declaration order.
 /// - **Keys:** `key: expr` attaches an explicit reconciliation identity via `.with_key(expr)`.
-/// - **Children:** Braced `{ ... }` children lower to `.children(...)` using stack-backed `Children`.
+/// - **Children & Slots:** Direct children inside `{ ... }` populate `.children(...)` (default
+///   slot). Named slots (`slot header { ... }`) lower to `.slot_header(...)` and scoped slots
+///   (`slot row |item: &RowData| { ... }`) lower to
+///   `.slot_row(SlotFn::new(move |item: &RowData| { ... }))` (**RFC-0001 §5.3**).
 /// - **Control Flow:** Supports native Rust `if` / `else if` / `else` (including `if let`),
 ///   `match` (with or-patterns, guards, and braced or single-element arms), and `for pat in iter`
 ///   inside child lists or at the root. Each syntactic conditional branch receives a distinct
@@ -311,6 +314,63 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// let _ = ui! {
 ///     if 42 {
 ///         TextNode("Nope")
+///     }
+/// };
+/// ```
+///
+/// Unknown named slots fail to compile pointing at the slot name:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::layout::Column;
+/// use nyrui_core::node::TextNode;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! {
+///     Column {
+///         slot nonexistent {
+///             TextNode("Nope")
+///         }
+///     }
+/// };
+/// ```
+///
+/// Duplicate slot declarations on the same component are rejected:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::{TextNode, UiNode};
+/// use nyrui_macros::ui;
+///
+/// struct Panel;
+/// impl Panel {
+///     fn new() -> Self { Self }
+///     fn slot_header(self, _: UiNode) -> Self { self }
+///     fn into_node(self) -> UiNode { UiNode::empty() }
+/// }
+///
+/// let _ = ui! {
+///     Panel {
+///         slot header { TextNode("A") }
+///         slot header { TextNode("B") }
+///     }
+/// };
+/// ```
+///
+/// Scoped slot parameter type mismatches fail to compile at the parameter span:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::{SlotFn, TextNode, UiNode};
+/// use nyrui_macros::{component, ui};
+///
+/// #[component]
+/// fn List(slot_row: SlotFn<u32>) -> UiNode {
+///     slot_row.render(&1u32)
+/// }
+///
+/// let _ = ui! {
+///     List {
+///         slot row |item: &String| {
+///             TextNode(item.clone())
+///         }
 ///     }
 /// };
 /// ```
