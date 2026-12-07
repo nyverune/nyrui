@@ -2,7 +2,7 @@
 
 use crate::component::{Component, ComponentContext, RenderContext, ShouldRender};
 use crate::focus::FocusOptions;
-use crate::id::NodeKey;
+use crate::id::{Key, NodeKey};
 use crate::node::UiNode;
 use crate::node::component::ComponentDescriptor;
 use crate::props::{Props, SharedStr};
@@ -53,9 +53,32 @@ impl TextNode {
     /// Attaches a layout [`Constraint`] to this text node.
     #[inline]
     #[must_use]
+    pub fn constraint(mut self, constraint: Constraint) -> Self {
+        self.constraint = Some(constraint);
+        self
+    }
+
+    /// Attaches a layout [`Constraint`] to this text node.
+    #[inline]
+    #[must_use]
     pub fn with_constraint(mut self, constraint: Constraint) -> Self {
         self.constraint = Some(constraint);
         self
+    }
+
+    /// Assigns an explicit reconciliation [`Key`] to this text node.
+    #[inline]
+    #[must_use]
+    pub fn with_key(mut self, key: impl Into<Key>) -> Self {
+        self.key = NodeKey::explicit(key);
+        self
+    }
+
+    /// Converts this text node directly into a [`UiNode::Text`].
+    #[inline]
+    #[must_use]
+    pub fn into_node(self) -> UiNode {
+        UiNode::Text(self)
     }
 
     /// Converts this text node into a [`ComponentDescriptor`] backed by [`TextComponent`].

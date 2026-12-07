@@ -5,6 +5,7 @@
 
 mod component;
 mod props;
+mod ui;
 
 use proc_macro::TokenStream;
 use syn::{DeriveInput, ItemFn, parse_macro_input};
@@ -164,6 +165,112 @@ pub fn derive_props(input: TokenStream) -> TokenStream {
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as ItemFn);
     match component::expand_component(attr.into(), item) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Constructs a `nyrui_core::node::UiNode` tree using declarative Rust-native syntax
+/// (**RFC-0001 §3.2 and §5.1**).
+///
+/// `ui!` is zero-cost syntactic sugar that lowers directly into typed builder chains while
+/// preserving exact `proc_macro2::Span` locations on every component path, property name,
+/// expression, and key so Rust compiler diagnostics point straight to the offending token.
+///
+/// # Syntax
+///
+/// ```text
+/// ComponentName(positional_expr..., prop1: expr1, key: key_expr) {
+///     ChildComponent(...)
+/// }
+/// ```
+///
+/// - **Component Path:** Simple (`Column`), module-qualified (`nyrui_core::layout::Row`), or
+///   generic (`DisplayItem::<u32>` / `DisplayItem<u32>`).
+/// - **Optional Delimiters:** Parentheses and braces may be omitted when empty (`Spacer`,
+///   `Divider()`, `Row { TextNode("a") }`).
+/// - **Positional Arguments:** Leading unnamed expressions pass directly to `ComponentName::new(...)`.
+/// - **Named Properties:** `name: expr` pairs lower to `.name(expr)` in declaration order.
+/// - **Keys:** `key: expr` attaches an explicit reconciliation identity via `.with_key(expr)`.
+/// - **Children:** Braced `{ ... }` children lower to `.children(...)` using stack-backed `Children`.
+/// - **Fragments & Empty:** Empty `ui! {}` lowers to `UiNode::empty()`; multiple top-level
+///   components lower to `UiNode::fragment([...])`.
+///
+/// # Example
+///
+/// ```rust
+/// use nyrui_core::layout::{Column, Padding, Row, Spacer};
+/// use nyrui_core::node::{TextNode, UiNode};
+/// use nyrui_macros::ui;
+///
+/// let tree: UiNode = ui! {
+///     Column(spacing: 1, padding: Padding::horizontal(2), key: "dashboard") {
+///         TextNode("Nyrui Dashboard")
+///         Row {
+///             TextNode("Left")
+///             Spacer
+///             TextNode("Right")
+///         }
+///     }
+/// };
+/// assert!(!tree.is_empty());
+/// ```
+///
+/// # Compile-Time Diagnostics
+///
+/// Unknown property names fail to compile at the exact property span:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::layout::Column;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! { Column(unknown_prop: 1) };
+/// ```
+///
+/// Mismatched property expression types fail to compile:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::layout::Column;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! { Column(spacing: "not_a_spacing") };
+/// ```
+///
+/// Omitting a required prop on a `#[component]` fails to compile:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::UiNode;
+/// use nyrui_core::props::SharedStr;
+/// use nyrui_macros::{component, ui};
+///
+/// #[component]
+/// pub fn Greeting(name: SharedStr) -> UiNode {
+///     UiNode::text(name)
+/// }
+///
+/// let _ = ui! { Greeting() };
+/// ```
+///
+/// Positional arguments after named properties are rejected:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::node::TextNode;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! { TextNode(key: "a", "hello") };
+/// ```
+///
+/// Invalid `key:` types that do not implement `Into<Key>` fail to compile:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::layout::Spacer;
+/// use nyrui_macros::ui;
+///
+/// let _ = ui! { Spacer(key: vec![1u8, 2u8]) };
+/// ```
+#[proc_macro]
+pub fn ui(input: TokenStream) -> TokenStream {
+    match ui::expand_ui(input.into()) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

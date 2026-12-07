@@ -439,38 +439,61 @@ fn expand_props_impl(
         format!("Creates a new [`{builder_ident}`] for constructing `{struct_ident}`.");
     let build_fn_doc = format!("Consumes the builder and constructs a validated `{struct_ident}`.");
 
-    let component_builder_extras = if let Some(comp_ident) = component_ident {
+    let (component_builder_extras, component_builder_from_impl) = if let Some(comp_ident) =
+        component_ident
+    {
         let into_node_doc =
             format!("Builds `{struct_ident}` and wraps `{comp_ident}` into a `UiNode`.");
         let into_desc_doc = format!(
             "Builds `{struct_ident}` and wraps `{comp_ident}` into a `ComponentDescriptor`."
         );
-        quote! {
-            #[doc = #into_node_doc]
-            #[inline]
-            #[must_use]
-            #vis fn into_node(self) -> ::nyrui_core::node::UiNode
-            where
-                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
-            {
-                ::nyrui_core::node::UiNode::component_of::<#comp_ident #ty_generics>(self.build())
-            }
 
-            #[doc = #into_desc_doc]
-            #[inline]
-            #[must_use]
-            #vis fn into_descriptor(self) -> ::nyrui_core::node::ComponentDescriptor
-            where
-                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
-            {
-                ::nyrui_core::node::ComponentDescriptor::of::<#comp_ident #ty_generics>(
-                    self.build(),
-                    ::nyrui_core::id::NodeKey::positional(0, 0),
-                )
-            }
-        }
+        let mut from_generics = generics.clone();
+        from_generics.make_where_clause().predicates.push(parse_quote!(
+                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>
+            ));
+        let (from_impl_generics, _, from_where_clause) = from_generics.split_for_impl();
+
+        (
+            quote! {
+                #[doc = #into_node_doc]
+                #[inline]
+                #[must_use]
+                #vis fn into_node(self) -> ::nyrui_core::node::UiNode
+                where
+                    #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+                {
+                    ::nyrui_core::node::UiNode::component_of::<#comp_ident #ty_generics>(self.build())
+                }
+
+                #[doc = #into_desc_doc]
+                #[inline]
+                #[must_use]
+                #vis fn into_descriptor(self) -> ::nyrui_core::node::ComponentDescriptor
+                where
+                    #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+                {
+                    ::nyrui_core::node::ComponentDescriptor::of::<#comp_ident #ty_generics>(
+                        self.build(),
+                        ::nyrui_core::id::NodeKey::positional(0, 0),
+                    )
+                }
+            },
+            quote! {
+                #[automatically_derived]
+                impl #from_impl_generics ::core::convert::From<#builder_ident #builder_ready_ty_args>
+                    for ::nyrui_core::node::UiNode
+                    #from_where_clause
+                {
+                    #[inline]
+                    fn from(builder: #builder_ident #builder_ready_ty_args) -> Self {
+                        builder.into_node()
+                    }
+                }
+            },
+        )
     } else {
-        quote!()
+        (quote!(), quote!())
     };
 
     let props_eq_body = if use_struct_partial_eq {
@@ -581,6 +604,8 @@ fn expand_props_impl(
 
             #component_builder_extras
         }
+
+        #component_builder_from_impl
 
         #[automatically_derived]
         impl #props_impl_generics ::nyrui_core::props::Props
