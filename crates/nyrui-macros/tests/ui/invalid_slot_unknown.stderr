@@ -1,0 +1,6 @@
+error[E0599]: no method named `slot_nonexistent` found for struct `nyrui_core::Column` in the current scope
+ --> tests/ui/invalid_slot_unknown.rs:9:18
+  |
+8 |         Column {
+9 |             slot nonexistent {
+  |                  ^^^^^^^^^^^ method not found in `nyrui_core::Column`

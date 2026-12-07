@@ -1,0 +1,10 @@
+error[E0599]: no method named `into_node` found for struct `GreetingPropsBuilder` in the current scope
+  --> tests/ui/missing_required_prop.rs:14:9
+   |
+ 5 | #[component]
+   | ------------ method `into_node` not found for this struct
+...
+14 |         Greeting(excited: true)
+   |         ^^^^^^^^ method not found in `GreetingPropsBuilder`
+   |
+   = note: the method was found for `GreetingPropsBuilder<nyrui_core::SharedStr>`

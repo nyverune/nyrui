@@ -21,3 +21,4 @@ syn.workspace = true
 [dev-dependencies]
 nyrui-core.workspace = true
 ratatui.workspace = true
+trybuild.workspace = true

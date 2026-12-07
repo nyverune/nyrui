@@ -1,0 +1,5 @@
+error: slots can only be declared directly inside a component's `{ ... }` body
+ --> tests/ui/invalid_slot_outside_component.rs:6:9
+  |
+6 |         slot header {
+  |         ^^^^
