@@ -3,6 +3,7 @@
 //! Core runtime primitives, generational arena storage, reconciliation algorithms,
 //! reactivity, and layout contracts for the Nyrui declarative TUI framework.
 
+pub mod action;
 pub mod callback;
 pub mod component;
 pub mod events;
@@ -15,6 +16,10 @@ pub mod reactivity;
 pub mod renderer;
 pub mod runtime;
 
+pub use action::{
+    Action, ActionDispatcher, AppContext, AppError, BoxFuture, ErrorKind, Validate,
+    ValidationErrors,
+};
 pub use callback::Callback;
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
 pub use events::{
