@@ -40,11 +40,16 @@ impl GlobalOptions {
     #[inline]
     #[must_use]
     pub const fn resolve_format(&self, is_terminal: bool) -> OutputFormat {
-        match self.format {
-            Some(format) => format,
-            None if is_terminal => OutputFormat::Table,
-            None => OutputFormat::Plain,
-        }
+        OutputFormat::resolve(self.format, is_terminal)
+    }
+
+    /// Resolves the effective [`OutputFormat`] using automatic `stdout` TTY detection
+    /// ([`std::io::stdout().is_terminal()`](std::io::IsTerminal::is_terminal))
+    /// (**RFC-0002 §5.1**).
+    #[inline]
+    #[must_use]
+    pub fn resolve_format_for_stdout(&self) -> OutputFormat {
+        OutputFormat::resolve_for_stdout(self.format)
     }
 }
 

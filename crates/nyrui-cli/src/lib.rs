@@ -7,8 +7,9 @@
 //! - [`CliAction`]: Extends [`Action`](nyrui_core::action::Action) with static command
 //!   paths (`COMMAND_PATH`), `--help` descriptions (`ABOUT`), optional `ALIASES`, and
 //!   typed `clap::Args` / [`CliOutput`] bounds.
-//! - [`CliOutput`] & [`OutputFormat`]: Structured `table`, `plain`, and `json` output
-//!   rendering contracts.
+//! - [`CliOutput`], [`OutputFormat`], [`OutputFormatter`], & [`AnsiStripWriter`]:
+//!   Structured `table`, `plain`, and `json` output rendering with automatic `stdout` TTY
+//!   detection and ANSI stripping for non-interactive pipes.
 //! - [`CliRegistry`]: Dynamically assembles nested [`clap::Command`] trees from registered
 //!   [`CliAction`]s while automatically attaching global `--format <table|plain|json>` and
 //!   `--quiet` options ([`GlobalOptions`]).
@@ -20,5 +21,5 @@ pub mod output;
 pub mod registry;
 
 pub use action::CliAction;
-pub use output::{CliOutput, OutputFormat};
+pub use output::{AnsiStripWriter, CliOutput, OutputFormat, OutputFormatter};
 pub use registry::{CliRegistry, GlobalOptions, RegisteredAction, RegistryError, ResolvedMatch};
