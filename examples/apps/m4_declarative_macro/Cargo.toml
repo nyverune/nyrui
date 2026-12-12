@@ -1,0 +1,16 @@
+[package]
+name = "m4_declarative_macro"
+description = "Milestone 4 Verification: Declarative ui! Macro, Props Derive, Control Flow & Slots"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crossterm.workspace = true
+nyrui-core.workspace = true
+nyrui-macros.workspace = true
+ratatui.workspace = true

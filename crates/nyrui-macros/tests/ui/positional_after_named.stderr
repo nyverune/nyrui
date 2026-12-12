@@ -1,0 +1,5 @@
+error: positional arguments must appear before named properties
+ --> tests/ui/positional_after_named.rs:6:32
+  |
+6 |         TextNode(key: "title", "Hello")
+  |                                ^^^^^^^

@@ -1,0 +1,5 @@
+error: duplicate `key` property on component
+ --> tests/ui/duplicate_key.rs:6:30
+  |
+6 |         Spacer(key: "first", key: "second")
+  |                              ^^^

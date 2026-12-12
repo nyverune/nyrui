@@ -1,0 +1,5 @@
+error[E0308]: mismatched types
+ --> tests/ui/control_flow_non_bool_if.rs:7:12
+  |
+7 |         if 42 {
+  |            ^^ expected `bool`, found integer

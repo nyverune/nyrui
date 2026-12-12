@@ -1,0 +1,5 @@
+error: duplicate slot `header` on component
+  --> tests/ui/invalid_slot_duplicate.rs:10:18
+   |
+10 |             slot header {
+   |                  ^^^^^^
