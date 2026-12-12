@@ -7,11 +7,13 @@
 //! attached to the root command.
 
 use crate::action::CliAction;
-use crate::output::OutputFormat;
+use crate::output::{CliOutput, OutputFormat, OutputFormatter};
 use clap::{Args, FromArgMatches};
+use nyrui_core::action::{ActionDispatcher, AppContext, AppError, BoxFuture};
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io;
 
 /// Global CLI options automatically attached to the root [`clap::Command`] by
 /// [`CliRegistry`] (**RFC-0002 §4.3 & §5.1**).
@@ -227,15 +229,54 @@ impl RegisteredAction {
     }
 }
 
+/// Internal dyn-compatible output wrapper allowing async action execution to complete
+/// without holding any `io::Write` handle across `.await` points.
+pub(crate) trait ErasedCliOutput: Send {
+    fn write_with(&self, formatter: OutputFormatter, writer: &mut dyn io::Write) -> io::Result<()>;
+}
+
+impl<T: CliOutput + Send> ErasedCliOutput for T {
+    fn write_with(&self, formatter: OutputFormatter, writer: &mut dyn io::Write) -> io::Result<()> {
+        formatter.write_output(self, writer)
+    }
+}
+
+type CliExecuteFn = for<'a> fn(
+    &'a AppContext,
+    &'a clap::ArgMatches,
+) -> BoxFuture<'a, Result<Box<dyn ErasedCliOutput>, AppError>>;
+
+fn execute_erased<'a, A: CliAction>(
+    ctx: &'a AppContext,
+    matches: &'a clap::ArgMatches,
+) -> BoxFuture<'a, Result<Box<dyn ErasedCliOutput>, AppError>> {
+    Box::pin(async move {
+        let input = <A::Input as FromArgMatches>::from_arg_matches(matches)
+            .map_err(|err| AppError::usage(err.to_string()))?;
+        let output = ActionDispatcher::dispatch::<A>(ctx, input).await?;
+        Ok(Box::new(output) as Box<dyn ErasedCliOutput>)
+    })
+}
+
 /// Result of resolving a parsed root [`clap::ArgMatches`] against a [`CliRegistry`].
 ///
 /// Bundles the matched [`RegisteredAction`] metadata, parsed [`GlobalOptions`], and the
 /// leaf subcommand's [`clap::ArgMatches`] ready for [`FromArgMatches`] extraction.
-#[derive(Debug)]
 pub struct ResolvedMatch<'a, 'm> {
     action: &'a RegisteredAction,
     global: GlobalOptions,
     matches: &'m clap::ArgMatches,
+    execute: CliExecuteFn,
+}
+
+impl fmt::Debug for ResolvedMatch<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResolvedMatch")
+            .field("action", &self.action)
+            .field("global", &self.global)
+            .field("matches", &self.matches)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a, 'm> ResolvedMatch<'a, 'm> {
@@ -288,11 +329,22 @@ impl<'a, 'm> ResolvedMatch<'a, 'm> {
             None
         }
     }
+
+    /// Parses the leaf arguments, runs [`Validate`](nyrui_core::action::Validate) and
+    /// [`Action::execute`](nyrui_core::action::Action::execute) via [`ActionDispatcher`],
+    /// and returns the type-erased [`CliOutput`].
+    pub(crate) fn execute<'b>(
+        &'b self,
+        ctx: &'b AppContext,
+    ) -> BoxFuture<'b, Result<Box<dyn ErasedCliOutput>, AppError>> {
+        (self.execute)(ctx, self.matches)
+    }
 }
 
 struct LeafNode {
     metadata: RegisteredAction,
     augment_args: fn(clap::Command) -> clap::Command,
+    execute: CliExecuteFn,
 }
 
 impl fmt::Debug for LeafNode {
@@ -496,6 +548,7 @@ impl CliRegistry {
                     type_id: TypeId::of::<A>(),
                 },
                 augment_args: <A::Input as Args>::augment_args,
+                execute: execute_erased::<A>,
             }),
         );
         for &alias in A::ALIASES {
@@ -671,7 +724,17 @@ impl CliRegistry {
     /// onto an existing root [`clap::Command`].
     #[must_use]
     pub fn augment_command(&self, root: clap::Command) -> clap::Command {
+        let existing_about = root.get_about().cloned();
+        let existing_long_about = root.get_long_about().cloned();
         let mut cmd = GlobalOptions::augment_args(root);
+        cmd = match existing_about {
+            Some(about) => cmd.about(about),
+            None => cmd.about(None),
+        };
+        cmd = match existing_long_about {
+            Some(long_about) => cmd.long_about(long_about),
+            None => cmd.long_about(None),
+        };
         for (&name, node) in &self.root.children {
             cmd = cmd.subcommand(build_command_node(name, node));
         }
@@ -701,6 +764,7 @@ impl CliRegistry {
                         action: &leaf.metadata,
                         global,
                         matches: sub_matches,
+                        execute: leaf.execute,
                     }));
                 }
                 Some(CommandNode::Group(group)) => {
@@ -814,14 +878,14 @@ fn collect_actions<'a>(group: &'a GroupNode, out: &mut Vec<&'a RegisteredAction>
 fn build_command_node(name: &'static str, node: &CommandNode) -> clap::Command {
     match node {
         CommandNode::Leaf(leaf) => {
-            let mut cmd = clap::Command::new(name);
+            let mut cmd = (leaf.augment_args)(clap::Command::new(name));
             if !leaf.metadata.about.is_empty() {
                 cmd = cmd.about(leaf.metadata.about);
             }
             if !leaf.metadata.aliases.is_empty() {
                 cmd = cmd.visible_aliases(leaf.metadata.aliases.iter().copied());
             }
-            (leaf.augment_args)(cmd)
+            cmd
         }
         CommandNode::Group(group) => {
             let mut cmd = clap::Command::new(name)

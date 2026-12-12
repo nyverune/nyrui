@@ -1,7 +1,8 @@
 //! # Nyrui CLI
 //!
-//! Headless CLI adapter contracts and dynamic [`clap::Command`] tree assembly for the
-//! Nyrui dual-interface architecture (**RFC-0002 §4.3 & §5.1**).
+//! Headless CLI adapter, structured output formatters, dynamic [`clap::Command`] tree
+//! assembly, and dual-mode [`Application`] router for the Nyrui architecture
+//! (**RFC-0002 §4.3, §5.1, §5.2 & §6**).
 //!
 //! Core components:
 //! - [`CliAction`]: Extends [`Action`](nyrui_core::action::Action) with static command
@@ -13,13 +14,21 @@
 //! - [`CliRegistry`]: Dynamically assembles nested [`clap::Command`] trees from registered
 //!   [`CliAction`]s while automatically attaching global `--format <table|plain|json>` and
 //!   `--quiet` options ([`GlobalOptions`]).
-//! - [`ResolvedMatch`]: Resolves nested [`clap::ArgMatches`] down to the matched leaf
-//!   [`RegisteredAction`] for strongly typed [`clap::FromArgMatches`] extraction.
+//! - [`CliAdapter`] & [`CliOutcome`]: Executes matched CLI commands headlessly and maps
+//!   [`AppError`](nyrui_core::action::AppError) and `clap` errors to deterministic exit
+//!   codes (**RFC-0002 §5.2**).
+//! - [`Application`] & [`TuiLaunchContext`]: Dual-interface bootstrap inspecting
+//!   `std::env::args_os()` to route between headless CLI execution and interactive TUI mode
+//!   (**RFC-0002 §6.1 & §6.2**).
 
 pub mod action;
+pub mod adapter;
+pub mod app;
 pub mod output;
 pub mod registry;
 
 pub use action::CliAction;
+pub use adapter::{CliAdapter, CliOutcome, write_app_error};
+pub use app::{Application, TuiLaunchContext};
 pub use output::{AnsiStripWriter, CliOutput, OutputFormat, OutputFormatter};
 pub use registry::{CliRegistry, GlobalOptions, RegisteredAction, RegistryError, ResolvedMatch};

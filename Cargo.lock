@@ -412,6 +412,7 @@ name = "nyrui-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "crossterm",
  "nyrui-core",
  "serde",
  "serde_json",
