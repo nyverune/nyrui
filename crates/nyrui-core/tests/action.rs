@@ -250,3 +250,30 @@ fn app_context_clone_shares_underlying_service_arcs() {
     let arc2 = ctx2.service_arc::<IdentityStore>().expect("arc2");
     assert!(Arc::ptr_eq(&arc1, &arc2));
 }
+
+#[test]
+fn app_error_and_error_kind_exit_code_taxonomy() {
+    use std::process::ExitCode;
+
+    let variants: [(ErrorKind, u8); 6] = [
+        (ErrorKind::Validation(ValidationErrors::new()), 65),
+        (ErrorKind::NotFound("missing".to_owned()), 2),
+        (ErrorKind::Conflict("exists".to_owned()), 3),
+        (ErrorKind::PermissionDenied("denied".to_owned()), 77),
+        (ErrorKind::External("io failure".into()), 1),
+        (ErrorKind::Usage("bad flag".to_owned()), 64),
+    ];
+
+    for (kind, expected) in variants {
+        assert_eq!(
+            format!("{:?}", kind.to_exit_code()),
+            format!("{:?}", ExitCode::from(expected))
+        );
+        let err = AppError::from(kind);
+        assert_eq!(
+            format!("{:?}", err.to_exit_code()),
+            format!("{:?}", ExitCode::from(expected))
+        );
+        assert!(!err.to_string().is_empty());
+    }
+}
