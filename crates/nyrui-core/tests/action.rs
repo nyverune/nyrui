@@ -277,3 +277,240 @@ fn app_error_and_error_kind_exit_code_taxonomy() {
         assert!(!err.to_string().is_empty());
     }
 }
+
+// -----------------------------------------------------------------------------
+// TUI ComponentContext::dispatch integration tests (RFC-0002 §6.2)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn component_context_dispatch_executes_action_and_updates_ui_thread() {
+    use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
+    use nyrui_core::id::{Key, NodeKey};
+    use nyrui_core::node::{ComponentDescriptor, TextNode, UiNode};
+    use nyrui_core::renderer::{RatatuiRenderer, buffer_to_string};
+    use nyrui_core::runtime::Runtime;
+    use std::time::Duration;
+
+    enum IdentityMsg {
+        TriggerCreate(CreateIdentityInput),
+        Created(Result<String, AppError>),
+    }
+
+    struct IdentityFormComponent {
+        status: String,
+    }
+
+    impl Component for IdentityFormComponent {
+        type Props = ();
+        type Message = IdentityMsg;
+
+        fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+            Self {
+                status: String::from("idle"),
+            }
+        }
+
+        fn update(&mut self, msg: Self::Message, ctx: &mut ComponentContext<Self>) -> ShouldRender {
+            match msg {
+                IdentityMsg::TriggerCreate(input) => {
+                    self.status = String::from("submitting");
+                    ctx.dispatch::<CreateIdentity>(input, IdentityMsg::Created);
+                    ShouldRender::Yes
+                }
+                IdentityMsg::Created(Ok(created)) => {
+                    self.status = format!("ok:{created}");
+                    ShouldRender::Yes
+                }
+                IdentityMsg::Created(Err(err)) => {
+                    self.status = format!("err:{:?}", err.exit_code());
+                    ShouldRender::Yes
+                }
+            }
+        }
+
+        fn render(&self, _props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
+            UiNode::Text(TextNode::new(self.status.clone()))
+        }
+    }
+
+    let app_ctx = Arc::new(AppContext::new().with_service(IdentityStore::new()));
+    let mut runtime = Runtime::new().with_app_context(Arc::clone(&app_ctx));
+    let root = runtime.mount_root(ComponentDescriptor::of::<IdentityFormComponent>(
+        (),
+        NodeKey::Explicit(Key::from("identity_form")),
+    ));
+    let renderer = RatatuiRenderer::new();
+
+    // 1. Dispatch a valid action from Component::update via single-turbofish ctx.dispatch::<A>.
+    runtime.send_message(
+        root,
+        IdentityMsg::TriggerCreate(CreateIdentityInput {
+            name: String::from("work-laptop"),
+            email: String::from("dev@example.com"),
+        }),
+    );
+    runtime.flush();
+
+    let buf_submitting = renderer
+        .render_to_buffer(&mut runtime, root, 48, 1)
+        .expect("render submitting");
+    assert_eq!(buffer_to_string(&buf_submitting).trim_end(), "submitting");
+
+    // Wait for background Tokio task to complete and deliver message to ui_receiver.
+    for _ in 0..50 {
+        if !runtime.ui_receiver.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!runtime.ui_receiver.is_empty());
+
+    let rendered = runtime.flush();
+    assert!(
+        rendered >= 1,
+        "ShouldRender::Yes from async update must trigger reconciliation"
+    );
+
+    let buf_done = renderer
+        .render_to_buffer(&mut runtime, root, 48, 1)
+        .expect("render done");
+    assert_eq!(
+        buffer_to_string(&buf_done).trim_end(),
+        "ok:work-laptop <dev@example.com>"
+    );
+    assert_eq!(
+        app_ctx
+            .service::<IdentityStore>()
+            .expect("IdentityStore")
+            .calls(),
+        1
+    );
+
+    // 2. Dispatch an invalid input: Validate short-circuits before execute and delivers exit 65.
+    runtime.send_message(
+        root,
+        IdentityMsg::TriggerCreate(CreateIdentityInput {
+            name: String::from("   "),
+            email: String::from("bad-email"),
+        }),
+    );
+    runtime.flush();
+
+    for _ in 0..50 {
+        if !runtime.ui_receiver.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    runtime.flush();
+
+    let buf_err = renderer
+        .render_to_buffer(&mut runtime, root, 48, 1)
+        .expect("render validation error");
+    assert_eq!(buffer_to_string(&buf_err).trim_end(), "err:65");
+    assert_eq!(
+        app_ctx
+            .service::<IdentityStore>()
+            .expect("IdentityStore")
+            .calls(),
+        1,
+        "validation failure must not invoke Action::execute"
+    );
+}
+
+#[tokio::test]
+async fn component_context_dispatch_with_aborts_on_unmount() {
+    use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
+    use nyrui_core::id::{Key, NodeKey};
+    use nyrui_core::node::{ComponentDescriptor, TextNode, UiNode};
+    use nyrui_core::runtime::{Runtime, unmount_subtree};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    struct SlowService {
+        completed: AtomicBool,
+    }
+
+    struct SlowAction;
+
+    impl Action for SlowAction {
+        const ID: &'static str = "test.slow";
+        type Input = ();
+        type Output = u32;
+
+        fn execute<'a>(
+            ctx: &'a AppContext,
+            _input: Self::Input,
+        ) -> BoxFuture<'a, Result<Self::Output, AppError>> {
+            Box::pin(async move {
+                let svc = ctx.require_service::<SlowService>()?;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                svc.completed.store(true, Ordering::SeqCst);
+                Ok(99)
+            })
+        }
+    }
+
+    enum SlowMsg {
+        Finished {
+            req_id: u64,
+            res: Result<u32, AppError>,
+        },
+    }
+
+    struct SlowComponent {
+        last: Option<(u64, u32)>,
+    }
+
+    impl Component for SlowComponent {
+        type Props = ();
+        type Message = SlowMsg;
+
+        fn create(_props: &Self::Props, ctx: &mut ComponentContext<Self>) -> Self {
+            let req_id = 7u64;
+            ctx.dispatch_with::<SlowAction, _>((), move |res| SlowMsg::Finished { req_id, res });
+            Self { last: None }
+        }
+
+        fn update(
+            &mut self,
+            msg: Self::Message,
+            _ctx: &mut ComponentContext<Self>,
+        ) -> ShouldRender {
+            let SlowMsg::Finished { req_id, res } = msg;
+            if let Ok(val) = res {
+                self.last = Some((req_id, val));
+            }
+            ShouldRender::Yes
+        }
+
+        fn render(&self, _props: &Self::Props, _ctx: &RenderContext<Self>) -> UiNode {
+            UiNode::Text(TextNode::new(format!("{:?}", self.last)))
+        }
+    }
+
+    let app_ctx = Arc::new(AppContext::new().with_service(SlowService {
+        completed: AtomicBool::new(false),
+    }));
+    let mut runtime = Runtime::new().with_app_context(Arc::clone(&app_ctx));
+    let root = runtime.mount_root(ComponentDescriptor::of::<SlowComponent>(
+        (),
+        NodeKey::Explicit(Key::from("slow")),
+    ));
+
+    assert_eq!(runtime.task_tracker.task_count(root), 1);
+
+    // Unmounting must immediately abort the dispatched action task.
+    unmount_subtree(&mut runtime.arena, root, &runtime.dirty_cell);
+    assert_eq!(runtime.task_tracker.task_count(root), 0);
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(
+        !app_ctx
+            .service::<SlowService>()
+            .expect("SlowService")
+            .completed
+            .load(Ordering::SeqCst)
+    );
+    assert!(runtime.ui_receiver.is_empty());
+}

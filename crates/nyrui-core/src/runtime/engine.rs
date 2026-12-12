@@ -9,6 +9,7 @@ use super::message::MessageQueue;
 use super::reconcile::mount_node;
 use super::scheduler::Scheduler;
 use super::task::TaskTracker;
+use crate::action::AppContext;
 use crate::events::{
     DispatchResult, EventDispatcher, OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
 };
@@ -24,6 +25,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The primary Nyrui UI runtime managing components, reactivity, messaging, and scheduling.
 pub struct Runtime {
@@ -47,6 +49,9 @@ pub struct Runtime {
     pub events: EventDispatcher,
     /// Focus stack and keyboard Tab traversal manager (**RFC-0001 §9.1**).
     pub focus: FocusManager,
+    /// Shared application context cloned into `ComponentContext::dispatch` tasks
+    /// (**RFC-0002 §6.2**).
+    pub app_context: Arc<AppContext>,
 }
 
 impl Default for Runtime {
@@ -65,11 +70,13 @@ impl Runtime {
         let (ui_sender, ui_receiver) = UiSender::unbounded();
         let task_tracker = TaskTracker::new();
         let message_queue = MessageQueue::new();
+        let app_context = Arc::new(AppContext::new());
         let arena = Arena::new()
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
-            .with_message_queue(message_queue.clone());
+            .with_message_queue(message_queue.clone())
+            .with_app_context(app_context.clone());
         let scheduler = Scheduler::new();
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -86,6 +93,7 @@ impl Runtime {
             task_tracker,
             events,
             focus,
+            app_context,
         }
     }
 
@@ -97,11 +105,13 @@ impl Runtime {
         let (ui_sender, ui_receiver) = UiSender::unbounded();
         let task_tracker = TaskTracker::new();
         let message_queue = MessageQueue::new();
+        let app_context = Arc::new(AppContext::new());
         let arena = Arena::with_capacity(capacity)
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
-            .with_message_queue(message_queue.clone());
+            .with_message_queue(message_queue.clone())
+            .with_app_context(app_context.clone());
         let scheduler = Scheduler::with_capacity(capacity);
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -118,7 +128,32 @@ impl Runtime {
             task_tracker,
             events,
             focus,
+            app_context,
         }
+    }
+
+    /// Attaches a shared [`Arc<AppContext>`] to this runtime and its arena so components
+    /// can execute typed actions via [`ComponentContext::dispatch`](crate::component::ComponentContext::dispatch)
+    /// (**RFC-0002 §6.2**).
+    #[inline]
+    #[must_use]
+    pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
+        self.set_app_context(app_context);
+        self
+    }
+
+    /// Replaces the shared [`Arc<AppContext>`] attached to this runtime and its arena.
+    #[inline]
+    pub fn set_app_context(&mut self, app_context: Arc<AppContext>) {
+        self.arena.set_app_context(app_context.clone());
+        self.app_context = app_context;
+    }
+
+    /// Returns a reference to the shared [`Arc<AppContext>`] attached to this runtime.
+    #[inline]
+    #[must_use]
+    pub const fn app_context(&self) -> &Arc<AppContext> {
+        &self.app_context
     }
 
     /// Mounts a root component into the arena at depth 0, executing initial lifecycle and render passes.
