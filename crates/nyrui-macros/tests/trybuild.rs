@@ -31,4 +31,17 @@ fn macro_diagnostics() {
     // Control-flow type & exhaustiveness diagnostics
     t.compile_fail("tests/ui/control_flow_non_bool_if.rs");
     t.compile_fail("tests/ui/control_flow_non_exhaustive_match.rs");
+
+    // #[action] & #[derive(Validate)] pass & compile-fail diagnostics (RFC-0002 §4.5)
+    t.pass("tests/ui/pass_valid_action.rs");
+    t.compile_fail("tests/ui/action_non_async.rs");
+    t.compile_fail("tests/ui/action_missing_id.rs");
+    t.compile_fail("tests/ui/action_aliases_without_cli.rs");
+    t.compile_fail("tests/ui/action_arg_without_cli.rs");
+    t.compile_fail("tests/ui/action_invalid_return_type.rs");
+    t.compile_fail("tests/ui/action_wrong_error_type.rs");
+    t.compile_fail("tests/ui/action_mut_ctx.rs");
+    t.compile_fail("tests/ui/action_unknown_attr.rs");
+    t.compile_fail("tests/ui/action_duplicate_alias.rs");
+    t.compile_fail("tests/ui/action_missing_cli_output.rs");
 }

@@ -1,0 +1,5 @@
+error: duplicate CLI alias `ls` in `#[action(...)]`
+ --> tests/ui/action_duplicate_alias.rs:6:63
+  |
+6 | #[action(id = "bad.dup_alias", cli = "list", aliases = ["ls", "ls"])]
+  |                                                               ^^^^

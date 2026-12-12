@@ -1,8 +1,10 @@
-//! Procedural macros for the Nyrui declarative TUI framework (**RFC-0001 §5**).
+//! Procedural macros for the Nyrui declarative TUI and CLI framework
+//! (**RFC-0001 §5** & **RFC-0002 §4.5**).
 //!
-//! This crate emits code targeting `::nyrui_core` paths without depending on `nyrui-core`
-//! at runtime (**RFC-0001 §12**).
+//! This crate emits code targeting `::nyrui_core`, `::nyrui_cli`, and `::clap` paths without
+//! depending on those crates at runtime (**RFC-0001 §12**).
 
+mod action;
 mod component;
 mod props;
 mod ui;
@@ -377,6 +379,158 @@ pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn ui(input: TokenStream) -> TokenStream {
     match ui::expand_ui(input.into()) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Derives `nyrui_core::action::Validate` with a default pass-through implementation
+/// (**RFC-0002 §4.4 & §4.5**).
+///
+/// Use this derive on explicit `Action::Input` structs that require no custom semantic domain
+/// validation rules beyond syntactic parsing.
+///
+/// # Example
+///
+/// ```rust
+/// use nyrui_core::action::Validate;
+/// use nyrui_macros::Validate;
+///
+/// #[derive(Clone, Debug, PartialEq, Validate)]
+/// struct ListFilterInput {
+///     pub provider: Option<String>,
+/// }
+///
+/// let input = ListFilterInput {
+///     provider: Some(String::from("github")),
+/// };
+/// assert_eq!(input.validate(), Ok(()));
+/// ```
+#[proc_macro_derive(Validate)]
+pub fn derive_validate(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match action::expand_derive_validate(input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Transforms an annotated `async fn` into a typed `Action` unit struct, a companion
+/// `<ActionName>Input` struct, and—when `cli = "..."` is specified—a `CliAction`
+/// implementation with `clap::Args` parsing and `--help` doc metadata (**RFC-0002 §4.5**).
+///
+/// # Supported Attribute Arguments
+///
+/// - `id = "..."` *(required)* — Unique static identifier emitted as `Action::ID`
+///   (for example `"identity.list"`).
+/// - `cli = "..."` *(optional)* — CLI command path. Whitespace separates nested command
+///   segments (`cli = "list"` becomes `&["list"]`; `cli = "identity create"` becomes
+///   `&["identity", "create"]`). Array syntax (`cli = ["identity", "create"]`) is also
+///   accepted. When present, `<ActionName>Input` derives `clap::Args` and `CliAction` is
+///   implemented for `<ActionName>`.
+/// - `aliases = [...]` *(optional, requires `cli`)* — Visible CLI command aliases emitted as
+///   `CliAction::ALIASES` (for example `aliases = ["ls"]`).
+/// - `about = "..."` *(optional, requires `cli`)* — Explicit short `--help` summary overriding
+///   the summary extracted from function doc comments.
+/// - `validate = path::to::fn` *(optional)* — Custom domain validation function with signature
+///   `fn(&<ActionName>Input) -> Result<(), ValidationErrors>`. When omitted, `Validate::validate`
+///   returns `Ok(())`.
+///
+/// # Generated Items
+///
+/// For `pub async fn list_identities(ctx: &AppContext, provider: Option<String>) -> Result<T, AppError>`:
+/// 1. `pub struct ListIdentities;` implementing `nyrui_core::action::Action` (and
+///    `nyrui_cli::CliAction` when `cli` is specified).
+/// 2. `pub struct ListIdentitiesInput { pub provider: Option<String> }` deriving
+///    `Clone, Debug, PartialEq` (plus `clap::Args` when `cli` is specified) and implementing
+///    `nyrui_core::action::Validate`.
+/// 3. Function doc comments extracted into `CliAction::ABOUT` and `clap` command
+///    `about`/`long_about`, and parameter doc comments preserved on `<ActionName>Input` fields
+///    for `clap` argument `--help` text.
+///
+/// # Example
+///
+/// ```rust
+/// use clap::Args;
+/// use nyrui_cli::{CliAction, CliOutput};
+/// use nyrui_core::action::{Action, AppContext, AppError};
+/// use nyrui_macros::action;
+/// use serde::Serialize;
+/// use std::io;
+///
+/// #[derive(Clone, Debug, PartialEq, Serialize)]
+/// pub struct IdentityList(Vec<String>);
+///
+/// impl CliOutput for IdentityList {
+///     fn write_table(&self, writer: &mut dyn io::Write) -> io::Result<()> {
+///         for item in &self.0 {
+///             writeln!(writer, "{item}")?;
+///         }
+///         Ok(())
+///     }
+///
+///     fn write_plain(&self, writer: &mut dyn io::Write) -> io::Result<()> {
+///         self.write_table(writer)
+///     }
+/// }
+///
+/// /// List registered SSH identities.
+/// #[action(
+///     id = "identity.list",
+///     cli = "list",
+///     aliases = ["ls"],
+/// )]
+/// pub async fn list_identities(
+///     _ctx: &AppContext,
+///     /// Filter identities by provider name (e.g., github, gitlab)
+///     #[arg(long, short)]
+///     provider: Option<String>,
+/// ) -> Result<IdentityList, AppError> {
+///     let items = match provider {
+///         Some(p) => vec![format!("{p}:default")],
+///         None => vec![String::from("github:default")],
+///     };
+///     Ok(IdentityList(items))
+/// }
+///
+/// assert_eq!(ListIdentities::ID, "identity.list");
+/// assert_eq!(ListIdentities::COMMAND_PATH, &["list"]);
+/// assert_eq!(ListIdentities::ABOUT, "List registered SSH identities.");
+/// assert_eq!(ListIdentities::ALIASES, &["ls"]);
+///
+/// let mut cmd = ListIdentitiesInput::augment_args(clap::Command::new("list"));
+/// assert!(cmd.render_help().to_string().contains("Filter identities by provider name"));
+/// ```
+///
+/// # Compile-Time Enforcement
+///
+/// Non-`async` functions are rejected:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::action::{AppContext, AppError};
+/// use nyrui_macros::action;
+///
+/// #[action(id = "bad.sync")]
+/// pub fn sync_action(_ctx: &AppContext) -> Result<(), AppError> {
+///     Ok(())
+/// }
+/// ```
+///
+/// Missing `id = "..."` is rejected:
+///
+/// ```rust,compile_fail
+/// use nyrui_core::action::{AppContext, AppError};
+/// use nyrui_macros::action;
+///
+/// #[action(cli = "list")]
+/// pub async fn missing_id(_ctx: &AppContext) -> Result<(), AppError> {
+///     Ok(())
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn action(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as ItemFn);
+    match action::expand_action(attr.into(), item) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

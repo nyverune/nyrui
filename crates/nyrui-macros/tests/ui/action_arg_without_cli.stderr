@@ -1,0 +1,5 @@
+error: `#[arg(...)]` / `#[command(...)]` requires `cli = "..."` on `#[action]`
+ --> tests/ui/action_arg_without_cli.rs:9:5
+  |
+9 |     #[arg(long)]
+  |     ^^^^^^^^^^^^

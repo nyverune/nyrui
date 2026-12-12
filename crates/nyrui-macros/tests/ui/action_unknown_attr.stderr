@@ -1,0 +1,5 @@
+error: unknown `#[action]` argument `unknown_key`; expected one of `id`, `cli`, `aliases`, `about`, `validate`
+ --> tests/ui/action_unknown_attr.rs:6:27
+  |
+6 | #[action(id = "bad.attr", unknown_key = "foo")]
+  |                           ^^^^^^^^^^^

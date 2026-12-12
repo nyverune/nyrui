@@ -433,11 +433,15 @@ dependencies = [
 name = "nyrui-macros"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "nyrui-cli",
  "nyrui-core",
  "proc-macro2",
  "quote",
  "ratatui",
+ "serde",
  "syn 2.0.119",
+ "tokio",
  "trybuild",
 ]
 

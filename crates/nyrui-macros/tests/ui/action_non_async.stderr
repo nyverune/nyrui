@@ -1,0 +1,5 @@
+error: `#[action]` functions must be `async`
+ --> tests/ui/action_non_async.rs:7:5
+  |
+7 | pub fn not_async(_ctx: &AppContext) -> Result<(), AppError> {
+  |     ^^
