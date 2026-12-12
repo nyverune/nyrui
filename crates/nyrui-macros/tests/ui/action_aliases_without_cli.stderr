@@ -1,0 +1,5 @@
+error: `aliases` requires `cli = "..."` to be specified on `#[action]`
+ --> tests/ui/action_aliases_without_cli.rs:6:30
+  |
+6 | #[action(id = "bad.aliases", aliases = ["ls"])]
+  |                              ^^^^^^^

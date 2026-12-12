@@ -1,0 +1,7 @@
+error: missing required `id = "..."` argument in `#[action(...)]`
+ --> tests/ui/action_missing_id.rs:6:1
+  |
+6 | #[action(cli = "list")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `action` (in Nightly builds, run with -Z macro-backtrace for more info)

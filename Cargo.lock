@@ -390,6 +390,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "m5_dual_cli_tui"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "nyrui-cli",
+ "nyrui-core",
+ "nyrui-macros",
+ "ratatui",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -433,11 +447,15 @@ dependencies = [
 name = "nyrui-macros"
 version = "0.1.0"
 dependencies = [
+ "clap",
+ "nyrui-cli",
  "nyrui-core",
  "proc-macro2",
  "quote",
  "ratatui",
+ "serde",
  "syn 2.0.119",
+ "tokio",
  "trybuild",
 ]
 

@@ -1,0 +1,5 @@
+error: `#[action]` functions must return `Result<Output, AppError>`
+ --> tests/ui/action_invalid_return_type.rs:7:47
+  |
+7 | pub async fn bad_return(_ctx: &AppContext) -> String {
+  |                                               ^^^^^^

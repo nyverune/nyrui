@@ -1,6 +1,7 @@
 //! Execution and render contexts exposed to components during their lifecycle.
 
 use super::Component;
+use crate::action::{Action, ActionDispatcher, AppContext, AppError};
 use crate::callback::Callback;
 use crate::id::NodeId;
 use crate::reactivity::{ReactiveContext, ReactiveGraph};
@@ -14,6 +15,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 /// Mutable execution context passed to [`super::Component`] lifecycle and update methods.
 ///
@@ -27,6 +29,7 @@ pub struct ComponentContext<'a, C: ?Sized> {
     reactive_graph: Option<&'a ReactiveGraph>,
     ui_sender: Option<UiSender>,
     task_tracker: Option<TaskTracker>,
+    app_context: Option<Arc<AppContext>>,
     _marker: PhantomData<fn() -> C>,
 }
 
@@ -43,6 +46,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -63,6 +67,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -79,6 +84,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -100,6 +106,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -116,6 +123,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -132,6 +140,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -158,6 +167,25 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
     pub fn with_task_tracker(mut self, tracker: TaskTracker) -> Self {
         self.task_tracker = Some(tracker);
         self
+    }
+
+    /// Attaches a shared [`Arc<AppContext>`] to this execution context for
+    /// [`ComponentContext::dispatch`].
+    #[inline]
+    #[must_use]
+    pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
+        self.app_context = Some(app_context);
+        self
+    }
+
+    /// Returns the shared [`Arc<AppContext>`] bound to this context (or provided via an
+    /// ancestor's scoped context), if any.
+    #[inline]
+    #[must_use]
+    pub fn app_context(&self) -> Option<Arc<AppContext>> {
+        self.app_context
+            .clone()
+            .or_else(|| self.use_context::<Arc<AppContext>>())
     }
 
     /// Returns the attached [`UiSender`], if any.
@@ -248,6 +276,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             reactive_graph: self.reactive_graph,
             ui_sender: self.ui_sender.clone(),
             task_tracker: self.task_tracker.clone(),
+            app_context: self.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -312,6 +341,64 @@ impl<C: Component> ComponentContext<'_, C> {
 
         handle
     }
+
+    /// Dispatches a typed [`Action`] asynchronously on the Tokio runtime and delivers the
+    /// mapped [`Component::Message`] back to this component's [`NodeId`] on the UI thread
+    /// (**RFC-0002 §6.2**).
+    ///
+    /// Executes [`ActionDispatcher::dispatch`] against a cloned [`Arc<AppContext>`], so
+    /// [`Validate::validate`](crate::action::Validate::validate) always runs before
+    /// [`Action::execute`]. The spawned task is registered with the runtime's [`TaskTracker`]
+    /// and is automatically aborted if this component unmounts before completion; any in-flight
+    /// message targeting an unmounted generation is safely discarded on the UI thread.
+    ///
+    /// Use [`ComponentContext::dispatch_with`] when `map_result` needs to capture local state.
+    pub fn dispatch<A: Action>(
+        &mut self,
+        input: A::Input,
+        map_result: fn(Result<A::Output, AppError>) -> C::Message,
+    ) -> tokio::task::JoinHandle<()>
+    where
+        C::Message: Send + 'static,
+    {
+        self.dispatch_with::<A, _>(input, map_result)
+    }
+
+    /// Closure-capturing counterpart to [`ComponentContext::dispatch`] (**RFC-0002 §6.2**).
+    ///
+    /// Accepts any `FnOnce(Result<A::Output, AppError>) -> C::Message + Send + 'static` mapper
+    /// so callers can attach request metadata (such as a row ID or correlation token) to the
+    /// delivered component message.
+    pub fn dispatch_with<A: Action, F>(
+        &mut self,
+        input: A::Input,
+        map_result: F,
+    ) -> tokio::task::JoinHandle<()>
+    where
+        F: FnOnce(Result<A::Output, AppError>) -> C::Message + Send + 'static,
+        C::Message: Send + 'static,
+    {
+        let node_id = self.node_id;
+        let app_ctx = self
+            .app_context()
+            .unwrap_or_else(|| Arc::new(AppContext::new()));
+        let ui_sender = self.ui_sender.clone();
+        let tracker = self.task_tracker.clone();
+
+        let handle = tokio::spawn(async move {
+            let result = ActionDispatcher::dispatch::<A>(&app_ctx, input).await;
+            let msg = map_result(result);
+            if let Some(sender) = ui_sender {
+                let _ = sender.send_typed(node_id, msg);
+            }
+        });
+
+        if let Some(t) = &tracker {
+            t.register(node_id, handle.abort_handle());
+        }
+
+        handle
+    }
 }
 
 impl<C: ?Sized> fmt::Debug for ComponentContext<'_, C> {
@@ -321,6 +408,7 @@ impl<C: ?Sized> fmt::Debug for ComponentContext<'_, C> {
             .field("is_invalidated", &self.is_invalidated())
             .field("has_arena", &self.arena.is_some())
             .field("has_ui_sender", &self.ui_sender.is_some())
+            .field("has_app_context", &self.app_context.is_some())
             .finish()
     }
 }
@@ -337,6 +425,7 @@ pub struct RenderContext<'a, C: ?Sized> {
     reactive_graph: Option<&'a ReactiveGraph>,
     ui_sender: Option<UiSender>,
     task_tracker: Option<TaskTracker>,
+    app_context: Option<Arc<AppContext>>,
     _marker: PhantomData<fn() -> C>,
 }
 
@@ -353,6 +442,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -373,6 +463,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -389,6 +480,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -410,6 +502,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -426,6 +519,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: None,
             ui_sender: None,
             task_tracker: None,
+            app_context: None,
             _marker: PhantomData,
         }
     }
@@ -442,6 +536,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: arena.reactive_graph.as_deref(),
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
+            app_context: arena.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -468,6 +563,24 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
     pub fn with_task_tracker(mut self, tracker: TaskTracker) -> Self {
         self.task_tracker = Some(tracker);
         self
+    }
+
+    /// Attaches a shared [`Arc<AppContext>`] to this rendering context.
+    #[inline]
+    #[must_use]
+    pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
+        self.app_context = Some(app_context);
+        self
+    }
+
+    /// Returns the shared [`Arc<AppContext>`] bound to this context (or provided via an
+    /// ancestor's scoped context), if any.
+    #[inline]
+    #[must_use]
+    pub fn app_context(&self) -> Option<Arc<AppContext>> {
+        self.app_context
+            .clone()
+            .or_else(|| self.use_context::<Arc<AppContext>>())
     }
 
     /// Returns the attached [`UiSender`], if any.
@@ -558,6 +671,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             reactive_graph: self.reactive_graph,
             ui_sender: self.ui_sender.clone(),
             task_tracker: self.task_tracker.clone(),
+            app_context: self.app_context.clone(),
             _marker: PhantomData,
         }
     }
@@ -622,6 +736,7 @@ impl<C: ?Sized> fmt::Debug for RenderContext<'_, C> {
             .field("is_invalidated", &self.is_invalidated())
             .field("has_arena", &self.arena.is_some())
             .field("has_ui_sender", &self.ui_sender.is_some())
+            .field("has_app_context", &self.app_context.is_some())
             .finish()
     }
 }

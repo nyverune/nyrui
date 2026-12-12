@@ -2,12 +2,14 @@
 
 use super::instance::InstanceNode;
 use super::slot::ArenaSlot;
+use crate::action::AppContext;
 use crate::id::NodeId;
 use crate::reactivity::{ReactiveContext, ReactiveGraph};
 
 use std::any::TypeId;
 use std::num::NonZeroU32;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Single-threaded generational arena storing heterogeneous component instances.
 ///
@@ -26,6 +28,8 @@ pub struct Arena {
     pub ui_sender: Option<crate::runtime::channel::UiSender>,
     /// Local UI message queue supporting `ctx.callback(...)` emission.
     pub message_queue: Option<crate::runtime::message::MessageQueue>,
+    /// Shared application context backing `ComponentContext::dispatch`.
+    pub app_context: Option<Arc<AppContext>>,
 }
 
 impl Arena {
@@ -41,6 +45,7 @@ impl Arena {
             task_tracker: None,
             ui_sender: None,
             message_queue: None,
+            app_context: None,
         }
     }
 
@@ -56,6 +61,7 @@ impl Arena {
             task_tracker: None,
             ui_sender: None,
             message_queue: None,
+            app_context: None,
         }
     }
 
@@ -114,6 +120,27 @@ impl Arena {
     #[inline]
     pub fn set_ui_sender(&mut self, sender: crate::runtime::channel::UiSender) {
         self.ui_sender = Some(sender);
+    }
+
+    /// Attaches a shared [`AppContext`] to this arena.
+    #[inline]
+    #[must_use]
+    pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
+        self.app_context = Some(app_context);
+        self
+    }
+
+    /// Sets the shared [`AppContext`] on this arena.
+    #[inline]
+    pub fn set_app_context(&mut self, app_context: Arc<AppContext>) {
+        self.app_context = Some(app_context);
+    }
+
+    /// Returns a reference to the attached [`AppContext`], if any.
+    #[inline]
+    #[must_use]
+    pub fn app_context(&self) -> Option<&Arc<AppContext>> {
+        self.app_context.as_ref()
     }
 
     /// Returns the number of active nodes currently in the arena.

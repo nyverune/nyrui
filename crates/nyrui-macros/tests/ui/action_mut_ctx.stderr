@@ -1,0 +1,5 @@
+error: `AppContext` parameter must be an immutable reference (`&AppContext`)
+ --> tests/ui/action_mut_ctx.rs:7:28
+  |
+7 | pub async fn mut_ctx(_ctx: &mut AppContext) -> Result<(), AppError> {
+  |                            ^^^^^^^^^^^^^^^

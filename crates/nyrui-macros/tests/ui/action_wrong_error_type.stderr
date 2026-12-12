@@ -1,0 +1,10 @@
+error[E0271]: expected `{async block@action_wrong_error_type.rs:4:1}` to be a future that resolves to `Result<String, AppError>`, but it resolves to `Result<String, Error>`
+ --> tests/ui/action_wrong_error_type.rs:4:1
+  |
+4 | #[action(id = "bad.err")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Result<String, AppError>`, found `Result<String, Error>`
+  |
+  = note: expected enum `Result<String, AppError>`
+             found enum `Result<String, std::io::Error>`
+  = note: required for the cast from `Pin<Box<{async block@$DIR/tests/ui/action_wrong_error_type.rs:4:1: 4:26}>>` to `Pin<Box<(dyn Future<Output = Result<String, AppError>> + Send + 'a)>>`
+  = note: this error originates in the attribute macro `action` (in Nightly builds, run with -Z macro-backtrace for more info)

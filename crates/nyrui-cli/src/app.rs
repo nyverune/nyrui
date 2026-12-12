@@ -30,6 +30,7 @@ use std::io::{self, IsTerminal};
 use std::pin::Pin;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 type BoxedTuiFuture = Pin<Box<dyn Future<Output = Result<ExitCode, AppError>>>>;
 type TuiRootFactory = Box<dyn FnOnce(&Arc<AppContext>) -> UiNode>;
@@ -84,10 +85,11 @@ impl TuiLaunchContext {
         &self.matches
     }
 
-    /// Allocates a fresh [`Runtime`] and mounts `root` as the root component in its arena.
+    /// Allocates a fresh [`Runtime`] bound to the shared [`Arc<AppContext>`] and mounts
+    /// `root` as the root component in its arena.
     #[must_use]
     pub fn boot_runtime(&self, root: UiNode) -> (Runtime, NodeId) {
-        let mut runtime = Runtime::new();
+        let mut runtime = Runtime::new().with_app_context(self.ctx.clone());
         let root_id = runtime.mount_root(ui_node_to_descriptor(root));
         (runtime, root_id)
     }
@@ -414,7 +416,7 @@ impl Application {
             }
             Some(TuiEntrypoint::Root(factory)) => {
                 let root_node = factory(&self.ctx);
-                match run_default_tui_loop(root_node) {
+                match run_default_tui_loop(root_node, self.ctx).await {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(io_err) => {
                         let err =
@@ -456,24 +458,41 @@ fn ui_node_to_descriptor(node: UiNode) -> ComponentDescriptor {
 /// Default interactive TUI event loop backing [`Application::tui_root`].
 ///
 /// Enters raw mode and the alternate screen via [`TerminalGuard`], mounts the root UI node
-/// into a fresh [`Runtime`], renders frames with [`RatatuiRenderer`], and dispatches
-/// terminal events until `Ctrl+C` or unmodified `q` (when not editing text) is pressed.
-fn run_default_tui_loop(root_node: UiNode) -> io::Result<()> {
+/// into a fresh [`Runtime`] bound to the shared [`AppContext`], renders frames with
+/// [`RatatuiRenderer`], drains asynchronous `ctx.dispatch` / `ctx.spawn` messages, and
+/// dispatches terminal events until `Ctrl+C` or unmodified `q` (when not editing text) is
+/// pressed.
+async fn run_default_tui_loop(root_node: UiNode, app_ctx: Arc<AppContext>) -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let renderer = RatatuiRenderer::new();
-    let mut runtime = Runtime::new();
+    let mut runtime = Runtime::new().with_app_context(app_ctx);
     let root = runtime.mount_root(ui_node_to_descriptor(root_node));
+    let mut needs_draw = true;
 
     loop {
-        runtime.flush();
-        renderer.render_frame(guard.terminal_mut(), &mut runtime, root)?;
+        if runtime.is_dirty() {
+            runtime.flush();
+            needs_draw = true;
+        }
+        if needs_draw {
+            renderer.render_frame(guard.terminal_mut(), &mut runtime, root)?;
+            needs_draw = false;
+        }
 
-        let raw = crossterm::event::read()?;
-        if let Some(ui_event) = UiEvent::from_crossterm(raw) {
-            if should_quit_on_event(&ui_event, &runtime) {
-                break;
+        if crossterm::event::poll(Duration::from_millis(16))? {
+            let raw = crossterm::event::read()?;
+            if let Some(ui_event) = UiEvent::from_crossterm(raw) {
+                if should_quit_on_event(&ui_event, &runtime) {
+                    break;
+                }
+                let is_resize = matches!(ui_event, UiEvent::Resize { .. });
+                runtime.dispatch_event(root, runtime.focus.active_focus(), &[], &ui_event);
+                if is_resize || runtime.is_dirty() {
+                    needs_draw = true;
+                }
             }
-            runtime.dispatch_event(root, runtime.focus.active_focus(), &[], &ui_event);
+        } else {
+            tokio::task::yield_now().await;
         }
     }
 

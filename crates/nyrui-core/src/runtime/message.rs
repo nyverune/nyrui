@@ -113,6 +113,10 @@ impl MessageQueue {
                         if let Some(node) = arena.get_mut(msg.target) {
                             node.flags.insert(NodeFlags::DIRTY);
                         }
+                        if let Some(graph) = arena.reactive_graph() {
+                            graph.mark_node_dirty(msg.target);
+                        }
+                        dirty_cell.set(true);
                     }
                     processed += 1;
                 }
