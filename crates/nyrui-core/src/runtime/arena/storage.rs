@@ -4,7 +4,8 @@ use super::instance::InstanceNode;
 use super::slot::ArenaSlot;
 use crate::action::AppContext;
 use crate::id::NodeId;
-use crate::reactivity::{ReactiveContext, ReactiveGraph};
+use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
+use crate::theme::Theme;
 
 use std::any::TypeId;
 use std::num::NonZeroU32;
@@ -30,6 +31,8 @@ pub struct Arena {
     pub message_queue: Option<crate::runtime::message::MessageQueue>,
     /// Shared application context backing `ComponentContext::dispatch`.
     pub app_context: Option<Arc<AppContext>>,
+    /// Root reactive theme signal automatically provided to root nodes (**RFC-0001 §11.1**).
+    pub theme_signal: Option<Signal<Theme>>,
 }
 
 impl Arena {
@@ -46,6 +49,7 @@ impl Arena {
             ui_sender: None,
             message_queue: None,
             app_context: None,
+            theme_signal: None,
         }
     }
 
@@ -62,6 +66,7 @@ impl Arena {
             ui_sender: None,
             message_queue: None,
             app_context: None,
+            theme_signal: None,
         }
     }
 
@@ -141,6 +146,31 @@ impl Arena {
     #[must_use]
     pub fn app_context(&self) -> Option<&Arc<AppContext>> {
         self.app_context.as_ref()
+    }
+
+    /// Attaches a root [`Signal<Theme>`] to this arena (**RFC-0001 §11.1**).
+    ///
+    /// When a root node (`parent_id == None`) is mounted via [`crate::runtime::mount_node`],
+    /// this signal is automatically provided on the root node's context map before `create`,
+    /// `on_mount`, and initial `render` execute.
+    #[inline]
+    #[must_use]
+    pub fn with_theme_signal(mut self, theme_signal: Signal<Theme>) -> Self {
+        self.theme_signal = Some(theme_signal);
+        self
+    }
+
+    /// Sets the root [`Signal<Theme>`] on this arena.
+    #[inline]
+    pub fn set_theme_signal(&mut self, theme_signal: Signal<Theme>) {
+        self.theme_signal = Some(theme_signal);
+    }
+
+    /// Returns the root [`Signal<Theme>`] attached to this arena, if any.
+    #[inline]
+    #[must_use]
+    pub const fn theme_signal(&self) -> Option<Signal<Theme>> {
+        self.theme_signal
     }
 
     /// Returns the number of active nodes currently in the arena.

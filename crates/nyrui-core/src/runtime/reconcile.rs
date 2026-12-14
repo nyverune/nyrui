@@ -435,6 +435,14 @@ pub fn mount_node(
         node
     });
 
+    // Automatically provide the root Signal<Theme> context before create / on_mount / render
+    // so the root component and all descendants can subscribe to live theme updates (RFC-0001 §11.1).
+    if parent_id.is_none() {
+        if let Some(theme_signal) = arena.theme_signal {
+            arena.provide_context(node_id, theme_signal);
+        }
+    }
+
     let has_factory = factory.is_some();
     if let Some(f) = factory {
         let mut ctx = ComponentContext::with_arena(node_id, dirty_cell, arena);
