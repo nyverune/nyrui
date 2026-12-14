@@ -16,11 +16,13 @@
 
 pub mod borders;
 pub mod color;
+pub mod loader;
 pub mod palette;
 pub mod styles;
 
 pub use borders::{ASCII_BORDER, BorderSet};
 pub use color::{ColorCapability, indexed_to_ansi16, rgb_to_ansi16, rgb_to_ansi256};
+pub use loader::{ColorParseError, ThemeLoadError, format_color, parse_color};
 pub use palette::SemanticPalette;
 pub use ratatui::style::{Color, Modifier, Style};
 pub use styles::ComponentStyles;

@@ -60,4 +60,7 @@ pub use runtime::{
     RuntimeBatchContext, ScheduledNode, Scheduler, TaskTracker, UiMessage, UiReceiver, UiSendError,
     UiSender,
 };
-pub use theme::{BorderSet, ColorCapability, ComponentStyles, SemanticPalette, Theme};
+pub use theme::{
+    BorderSet, ColorCapability, ColorParseError, ComponentStyles, SemanticPalette, Theme,
+    ThemeLoadError, format_color, parse_color,
+};

@@ -17,8 +17,9 @@ use nyrui_core::reactivity::Signal;
 use nyrui_core::renderer::RatatuiRenderer;
 use nyrui_core::runtime::Runtime;
 use nyrui_core::theme::{
-    ASCII_BORDER, BorderSet, Color, ColorCapability, ComponentStyles, Modifier, SemanticPalette,
-    Theme, indexed_to_ansi16, rgb_to_ansi16, rgb_to_ansi256,
+    ASCII_BORDER, BorderSet, Color, ColorCapability, ColorParseError, ComponentStyles, Modifier,
+    SemanticPalette, Theme, ThemeLoadError, format_color, indexed_to_ansi16, parse_color,
+    rgb_to_ansi16, rgb_to_ansi256,
 };
 
 use ratatui::Terminal;
@@ -847,4 +848,332 @@ fn arbitrary_rgb_and_theme_degradation_preserves_modifiers_and_updates_runtime()
     // Runtime::with_color_capability adapts the root Signal<Theme> for non-RGB terminals
     let runtime = Runtime::new().with_color_capability(ColorCapability::Ansi16);
     assert_eq!(runtime.theme(), Theme::dark_for(ColorCapability::Ansi16));
+}
+
+// ---------------------------------------------------------------------------
+// Color string parsing & TOML theme deserialization / serialization
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parse_color_supports_hex_named_ansi_rgb_and_indexed_formats() {
+    // 6-digit hex (#RRGGBB), case-insensitive & trimmed
+    assert_eq!(parse_color("#A855F7"), Ok(Color::Rgb(168, 85, 247)));
+    assert_eq!(parse_color("  #100d16  "), Ok(Color::Rgb(16, 13, 22)));
+    assert_eq!(parse_color("#000000"), Ok(Color::Rgb(0, 0, 0)));
+    assert_eq!(parse_color("#FFFFFF"), Ok(Color::Rgb(255, 255, 255)));
+
+    // 3-digit shorthand hex (#RGB)
+    assert_eq!(parse_color("#f0a"), Ok(Color::Rgb(255, 0, 170)));
+    assert_eq!(parse_color("#123"), Ok(Color::Rgb(0x11, 0x22, 0x33)));
+
+    // Functional rgb(r, g, b)
+    assert_eq!(
+        parse_color("rgb(168, 85, 247)"),
+        Ok(Color::Rgb(168, 85, 247))
+    );
+    assert_eq!(parse_color("RGB(0,128,255)"), Ok(Color::Rgb(0, 128, 255)));
+
+    // Named ANSI 16 colors (snake_case, kebab-case, bright aliases, case-insensitive)
+    assert_eq!(parse_color("reset"), Ok(Color::Reset));
+    assert_eq!(parse_color("default"), Ok(Color::Reset));
+    assert_eq!(parse_color("black"), Ok(Color::Black));
+    assert_eq!(parse_color("red"), Ok(Color::Red));
+    assert_eq!(parse_color("green"), Ok(Color::Green));
+    assert_eq!(parse_color("yellow"), Ok(Color::Yellow));
+    assert_eq!(parse_color("blue"), Ok(Color::Blue));
+    assert_eq!(parse_color("magenta"), Ok(Color::Magenta));
+    assert_eq!(parse_color("purple"), Ok(Color::Magenta));
+    assert_eq!(parse_color("cyan"), Ok(Color::Cyan));
+    assert_eq!(parse_color("gray"), Ok(Color::Gray));
+    assert_eq!(parse_color("grey"), Ok(Color::Gray));
+    assert_eq!(parse_color("dark_gray"), Ok(Color::DarkGray));
+    assert_eq!(parse_color("dark-grey"), Ok(Color::DarkGray));
+    assert_eq!(parse_color("bright_black"), Ok(Color::DarkGray));
+    assert_eq!(parse_color("light_red"), Ok(Color::LightRed));
+    assert_eq!(parse_color("bright-red"), Ok(Color::LightRed));
+    assert_eq!(parse_color("light_green"), Ok(Color::LightGreen));
+    assert_eq!(parse_color("light_yellow"), Ok(Color::LightYellow));
+    assert_eq!(parse_color("light_blue"), Ok(Color::LightBlue));
+    assert_eq!(parse_color("light_magenta"), Ok(Color::LightMagenta));
+    assert_eq!(parse_color("bright_cyan"), Ok(Color::LightCyan));
+    assert_eq!(parse_color("white"), Ok(Color::White));
+    assert_eq!(parse_color("BRIGHT_WHITE"), Ok(Color::White));
+
+    // Indexed 256-color forms
+    assert_eq!(parse_color("indexed(135)"), Ok(Color::Indexed(135)));
+    assert_eq!(parse_color("ansi256(233)"), Ok(Color::Indexed(233)));
+    assert_eq!(parse_color("color256(75)"), Ok(Color::Indexed(75)));
+    assert_eq!(parse_color("205"), Ok(Color::Indexed(205)));
+
+    // Round-trip format_color -> parse_color across all variants
+    let samples = [
+        Color::Reset,
+        Color::Black,
+        Color::Red,
+        Color::Green,
+        Color::Yellow,
+        Color::Blue,
+        Color::Magenta,
+        Color::Cyan,
+        Color::Gray,
+        Color::DarkGray,
+        Color::LightRed,
+        Color::LightGreen,
+        Color::LightYellow,
+        Color::LightBlue,
+        Color::LightMagenta,
+        Color::LightCyan,
+        Color::White,
+        Color::Indexed(183),
+        Color::Rgb(168, 85, 247),
+    ];
+    for color in samples {
+        assert_eq!(parse_color(&format_color(color)), Ok(color));
+    }
+
+    // Reject invalid inputs cleanly
+    assert_eq!(parse_color(""), Err(ColorParseError::Empty));
+    assert_eq!(parse_color("   "), Err(ColorParseError::Empty));
+    assert!(matches!(
+        parse_color("#12345"),
+        Err(ColorParseError::InvalidHex(_))
+    ));
+    assert!(matches!(
+        parse_color("#GGGGGG"),
+        Err(ColorParseError::InvalidHex(_))
+    ));
+    assert!(matches!(
+        parse_color("#+12345"),
+        Err(ColorParseError::InvalidHex(_))
+    ));
+    assert!(matches!(
+        parse_color("rgb(256, 0, 0)"),
+        Err(ColorParseError::InvalidRgb(_))
+    ));
+    assert!(matches!(
+        parse_color("rgb(1, 2)"),
+        Err(ColorParseError::InvalidRgb(_))
+    ));
+    assert!(matches!(
+        parse_color("indexed(999)"),
+        Err(ColorParseError::InvalidIndexed(_))
+    ));
+    assert!(matches!(
+        parse_color("300"),
+        Err(ColorParseError::InvalidIndexed(_))
+    ));
+    assert!(matches!(
+        parse_color("ultraviolet"),
+        Err(ColorParseError::UnknownColor(_))
+    ));
+}
+
+#[test]
+fn theme_from_toml_parses_hex_ansi_borders_and_component_overrides() {
+    let toml_src = r##"
+variant = "dark"
+
+[palette]
+bg_primary = "#0B0A10"
+fg_primary = "white"
+accent = "#FF5CB8"
+border_focused = "light_magenta"
+danger = "red"
+info = 75
+warning = [255, 200, 80]
+
+[borders]
+normal = "plain"
+focused = "thick"
+modal = "double"
+
+[components.heading]
+fg = "#C084FC"
+modifiers = ["bold", "underlined"]
+
+[components.button_primary]
+fg = "black"
+bg = "cyan"
+modifiers = ["bold"]
+"##;
+
+    let theme = Theme::from_toml(toml_src).expect("valid theme TOML");
+
+    // Overridden tokens
+    assert_eq!(theme.palette.bg_primary, Color::Rgb(11, 10, 16));
+    assert_eq!(theme.palette.fg_primary, Color::White);
+    assert_eq!(theme.palette.accent, Color::Rgb(255, 92, 184));
+    assert_eq!(theme.palette.border_focused, Color::LightMagenta);
+    assert_eq!(theme.palette.danger, Color::Red);
+    assert_eq!(theme.palette.info, Color::Indexed(75));
+    assert_eq!(theme.palette.warning, Color::Rgb(255, 200, 80));
+
+    // Unspecified tokens inherited from dark preset
+    assert_eq!(theme.palette.bg_surface, SemanticPalette::dark().bg_surface);
+    assert_eq!(theme.palette.success, SemanticPalette::dark().success);
+
+    // Borders
+    assert_eq!(theme.borders, BorderSet::plain());
+
+    // Component overrides + derived defaults
+    assert_eq!(theme.components.heading.fg, Some(Color::Rgb(192, 132, 252)));
+    assert_eq!(
+        theme.components.heading.add_modifier,
+        Modifier::BOLD | Modifier::UNDERLINED
+    );
+    assert_eq!(theme.components.button_primary.fg, Some(Color::Black));
+    assert_eq!(theme.components.button_primary.bg, Some(Color::Cyan));
+    assert_eq!(theme.components.button_primary.add_modifier, Modifier::BOLD);
+    // Un-overridden component styles derive from the merged palette
+    assert_eq!(theme.components.button_danger.bg, Some(Color::Red));
+
+    // Quantized load for limited terminals
+    let quantized_256 =
+        Theme::from_toml_for(toml_src, ColorCapability::Ansi256).expect("quantized 256");
+    assert_eq!(quantized_256.palette.accent, Color::Indexed(205));
+    assert_eq!(
+        quantized_256.components.heading.fg,
+        Some(Color::Indexed(183))
+    );
+    assert_eq!(
+        quantized_256.components.heading.add_modifier,
+        Modifier::BOLD | Modifier::UNDERLINED
+    );
+
+    let quantized_16 =
+        Theme::from_toml_for(toml_src, ColorCapability::Ansi16).expect("quantized 16");
+    assert_eq!(quantized_16.palette.accent, Color::LightMagenta);
+    assert_eq!(quantized_16.components.heading.fg, Some(Color::LightCyan));
+}
+
+#[test]
+fn theme_from_toml_loads_official_nyverune_brand_format_and_roundtrips() {
+    // Matches the exact structure of ~/nyverune/brand/tokens/toml/nyverune.toml
+    let brand_toml = r##"
+[theme]
+name = "Nyverune"
+author = "Nyverune"
+variant = "dark"
+
+[colors]
+background    = "#100D16"
+foreground    = "#F6F0FC"
+surface       = "#181224"
+surface_muted = "#21182B"
+primary       = "#A855F7"
+secondary     = "#FF5CB8"
+accent        = "#C084FC"
+muted         = "#8B8297"
+selection     = "#4C3268"
+border        = "#2E2242"
+error         = "#FF5C72"
+warning       = "#FFC36B"
+success       = "#75D6A3"
+info          = "#72B7FF"
+"##;
+
+    let loaded = Theme::from_toml(brand_toml).expect("brand TOML loads");
+    assert_eq!(loaded, Theme::dark());
+
+    // Round-trip serialize -> deserialize preserves exact Theme equality for both presets
+    for preset in [
+        Theme::dark(),
+        Theme::light(),
+        Theme::dark_for(ColorCapability::Ansi256).with_borders(BorderSet::plain()),
+        Theme::dark_for(ColorCapability::Ansi16).with_borders(BorderSet::ascii()),
+    ] {
+        let serialized = preset.to_toml().expect("serialize theme");
+        let reparsed = Theme::from_toml(&serialized).expect("reparse serialized theme");
+        assert_eq!(reparsed, preset);
+    }
+}
+
+#[test]
+fn theme_from_toml_file_and_error_diagnostics() {
+    // File loading via temp file
+    let tmp_path =
+        std::env::temp_dir().join(format!("nyrui_theme_test_{}.toml", std::process::id()));
+    let file_toml = r##"
+variant = "light"
+borders = "ascii"
+
+[palette]
+accent = "#123456"
+"##;
+    std::fs::write(&tmp_path, file_toml).expect("write temp theme file");
+    let from_file = Theme::from_toml_file(&tmp_path).expect("load theme file");
+    let from_file_16 =
+        Theme::from_toml_file_for(&tmp_path, ColorCapability::Ansi16).expect("load quantized");
+    let _ = std::fs::remove_file(&tmp_path);
+
+    assert_eq!(
+        from_file.palette.bg_primary,
+        SemanticPalette::light().bg_primary
+    );
+    assert_eq!(from_file.palette.accent, Color::Rgb(0x12, 0x34, 0x56));
+    assert_eq!(from_file.borders, BorderSet::ascii());
+    assert!(!matches!(
+        from_file_16.palette.accent,
+        Color::Rgb(_, _, _) | Color::Indexed(_)
+    ));
+
+    // Error diagnostics
+    assert!(matches!(
+        Theme::from_toml("variant = \"sepia\""),
+        Err(ThemeLoadError::InvalidVariant(_))
+    ));
+    assert!(matches!(
+        Theme::from_toml("borders = \"neon\""),
+        Err(ThemeLoadError::InvalidBorderStyle(_))
+    ));
+    assert!(matches!(
+        Theme::from_toml("[palette]\naccent = \"#ZZZZZZ\""),
+        Err(ThemeLoadError::InvalidColor { field, .. }) if field == "palette.accent"
+    ));
+    assert!(matches!(
+        Theme::from_toml("[components.heading]\nmodifiers = [\"sparkle\"]"),
+        Err(ThemeLoadError::InvalidModifier { field, value })
+            if field == "components.heading.modifiers" && value == "sparkle"
+    ));
+    assert!(matches!(
+        Theme::from_toml("not valid toml = = ="),
+        Err(ThemeLoadError::Toml(_))
+    ));
+    assert!(matches!(
+        Theme::from_toml_file("/nonexistent/nyrui_missing_theme_file.toml"),
+        Err(ThemeLoadError::Io(_))
+    ));
+}
+
+#[test]
+fn rgb_quantization_covers_cube_corners_grayscale_and_ansi16_boundaries() {
+    // Pure RGB cube corners in xterm 256
+    assert_eq!(rgb_to_ansi256(0, 0, 0), 16);
+    assert_eq!(rgb_to_ansi256(255, 255, 255), 231);
+    assert_eq!(rgb_to_ansi256(255, 0, 0), 196);
+    assert_eq!(rgb_to_ansi256(0, 255, 0), 46);
+    assert_eq!(rgb_to_ansi256(0, 0, 255), 21);
+
+    // Mid-gray prefers the 24-step grayscale ramp (232..=255) over the 6x6x6 cube
+    assert_eq!(rgb_to_ansi256(128, 128, 128), 244);
+
+    // Standard ANSI 16 primaries & brights
+    assert_eq!(rgb_to_ansi16(0, 0, 0), Color::Black);
+    assert_eq!(rgb_to_ansi16(255, 255, 255), Color::White);
+    assert_eq!(rgb_to_ansi16(0, 187, 0), Color::Green);
+    assert_eq!(rgb_to_ansi16(0, 0, 187), Color::Blue);
+    assert_eq!(rgb_to_ansi16(255, 85, 85), Color::LightRed);
+    assert_eq!(rgb_to_ansi16(85, 255, 255), Color::LightCyan);
+    assert_eq!(rgb_to_ansi16(85, 85, 85), Color::DarkGray);
+    assert_eq!(rgb_to_ansi16(187, 187, 187), Color::Gray);
+
+    // Determinism across repeated invocations
+    for r in [0u8, 64, 128, 192, 255] {
+        for g in [0u8, 128, 255] {
+            for b in [0u8, 128, 255] {
+                assert_eq!(rgb_to_ansi256(r, g, b), rgb_to_ansi256(r, g, b));
+                assert_eq!(rgb_to_ansi16(r, g, b), rgb_to_ansi16(r, g, b));
+            }
+        }
+    }
 }
