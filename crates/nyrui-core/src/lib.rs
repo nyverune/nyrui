@@ -15,6 +15,7 @@ pub mod props;
 pub mod reactivity;
 pub mod renderer;
 pub mod runtime;
+pub mod theme;
 
 pub use action::{
     Action, ActionDispatcher, AppContext, AppError, BoxFuture, ErrorKind, Validate,
@@ -59,3 +60,4 @@ pub use runtime::{
     RuntimeBatchContext, ScheduledNode, Scheduler, TaskTracker, UiMessage, UiReceiver, UiSendError,
     UiSender,
 };
+pub use theme::{BorderSet, ColorCapability, ComponentStyles, SemanticPalette, Theme};

@@ -4,11 +4,12 @@ use super::Component;
 use crate::action::{Action, ActionDispatcher, AppContext, AppError};
 use crate::callback::Callback;
 use crate::id::NodeId;
-use crate::reactivity::{ReactiveContext, ReactiveGraph};
+use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
 use crate::runtime::arena::Arena;
 use crate::runtime::channel::UiSender;
 use crate::runtime::message::MessageQueue;
 use crate::runtime::task::TaskTracker;
+use crate::theme::Theme;
 
 use std::any::TypeId;
 use std::cell::Cell;
@@ -262,6 +263,50 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
     #[must_use]
     pub fn use_context<T: Clone + 'static>(&self) -> Option<T> {
         self.arena.and_then(|arena| arena.use_context(self.node_id))
+    }
+
+    /// Retrieves the nearest [`Signal<Theme>`] provided in the ancestor context chain
+    /// (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub fn theme_signal(&self) -> Option<Signal<Theme>> {
+        self.use_context::<Signal<Theme>>()
+    }
+
+    /// Reads the active [`Theme`] from the nearest [`Signal<Theme>`] in context, falling back
+    /// to [`Theme::default`] when unbound (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub fn theme(&self) -> Theme {
+        match (self.theme_signal(), self.reactive_graph) {
+            (Some(sig), Some(graph)) => sig.get(graph),
+            _ => Theme::default(),
+        }
+    }
+
+    /// Borrows the active [`Theme`] without cloning via a closure, falling back to
+    /// [`Theme::default`] when unbound (**RFC-0001 §11.1**).
+    #[inline]
+    pub fn with_theme<R>(&self, f: impl FnOnce(&Theme) -> R) -> R {
+        match (self.theme_signal(), self.reactive_graph) {
+            (Some(sig), Some(graph)) => sig.with(graph, f),
+            _ => f(&Theme::default()),
+        }
+    }
+
+    /// Updates the nearest [`Signal<Theme>`] in context, triggering automatic re-rendering of
+    /// all subscribed components.
+    ///
+    /// Returns `true` if a [`Signal<Theme>`] and [`ReactiveGraph`] were bound and updated.
+    #[inline]
+    pub fn set_theme(&self, theme: Theme) -> bool {
+        match (self.theme_signal(), self.reactive_graph) {
+            (Some(sig), Some(graph)) => {
+                sig.set(graph, theme);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Re-binds this execution context to another component type without changing the underlying state.
@@ -657,6 +702,39 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
     #[must_use]
     pub fn use_context<T: Clone + 'static>(&self) -> Option<T> {
         self.arena.and_then(|arena| arena.use_context(self.node_id))
+    }
+
+    /// Retrieves the nearest [`Signal<Theme>`] provided in the ancestor context chain
+    /// (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub fn theme_signal(&self) -> Option<Signal<Theme>> {
+        self.use_context::<Signal<Theme>>()
+    }
+
+    /// Reads the active [`Theme`] from the nearest [`Signal<Theme>`] in context, automatically
+    /// subscribing this component to live theme updates during rendering (**RFC-0001 §11.1**).
+    ///
+    /// Falls back to [`Theme::default`] if no [`Signal<Theme>`] or [`ReactiveGraph`] is bound.
+    #[inline]
+    #[must_use]
+    pub fn theme(&self) -> Theme {
+        match (self.theme_signal(), self.reactive_graph) {
+            (Some(sig), Some(graph)) => sig.get(graph),
+            _ => Theme::default(),
+        }
+    }
+
+    /// Borrows the active [`Theme`] without cloning via a closure, automatically subscribing
+    /// this component to live theme updates during rendering (**RFC-0001 §11.1**).
+    ///
+    /// Falls back to [`Theme::default`] if no [`Signal<Theme>`] or [`ReactiveGraph`] is bound.
+    #[inline]
+    pub fn with_theme<R>(&self, f: impl FnOnce(&Theme) -> R) -> R {
+        match (self.theme_signal(), self.reactive_graph) {
+            (Some(sig), Some(graph)) => sig.with(graph, f),
+            _ => f(&Theme::default()),
+        }
     }
 
     /// Re-binds this render context to another component type without changing the underlying state.

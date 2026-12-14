@@ -17,8 +17,9 @@ use crate::focus::{FocusContext, FocusDirection, FocusError, FocusManager, Focus
 use crate::id::NodeId;
 use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
 use crate::node::component::ComponentDescriptor;
-use crate::reactivity::{ReactiveContext, ReactiveGraph};
+use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
 use crate::renderer::{DrawResult, RatatuiRenderer};
+use crate::theme::{ColorCapability, Theme};
 
 use ratatui::Frame;
 use std::cell::Cell;
@@ -52,6 +53,9 @@ pub struct Runtime {
     /// Shared application context cloned into `ComponentContext::dispatch` tasks
     /// (**RFC-0002 §6.2**).
     pub app_context: Arc<AppContext>,
+    /// Root reactive theme signal automatically provided in root component contexts
+    /// (**RFC-0001 §11.1**).
+    pub theme_signal: Signal<Theme>,
 }
 
 impl Default for Runtime {
@@ -71,12 +75,14 @@ impl Runtime {
         let task_tracker = TaskTracker::new();
         let message_queue = MessageQueue::new();
         let app_context = Arc::new(AppContext::new());
+        let theme_signal = reactive_graph.create_signal(Theme::default());
         let arena = Arena::new()
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
             .with_message_queue(message_queue.clone())
-            .with_app_context(app_context.clone());
+            .with_app_context(app_context.clone())
+            .with_theme_signal(theme_signal);
         let scheduler = Scheduler::new();
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -94,6 +100,7 @@ impl Runtime {
             events,
             focus,
             app_context,
+            theme_signal,
         }
     }
 
@@ -106,12 +113,14 @@ impl Runtime {
         let task_tracker = TaskTracker::new();
         let message_queue = MessageQueue::new();
         let app_context = Arc::new(AppContext::new());
+        let theme_signal = reactive_graph.create_signal(Theme::default());
         let arena = Arena::with_capacity(capacity)
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
             .with_message_queue(message_queue.clone())
-            .with_app_context(app_context.clone());
+            .with_app_context(app_context.clone())
+            .with_theme_signal(theme_signal);
         let scheduler = Scheduler::with_capacity(capacity);
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -129,6 +138,7 @@ impl Runtime {
             events,
             focus,
             app_context,
+            theme_signal,
         }
     }
 
@@ -154,6 +164,64 @@ impl Runtime {
     #[must_use]
     pub const fn app_context(&self) -> &Arc<AppContext> {
         &self.app_context
+    }
+
+    /// Sets the initial [`Theme`] stored in the root [`Signal<Theme>`] (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub fn with_theme(self, theme: Theme) -> Self {
+        self.set_theme(theme);
+        self
+    }
+
+    /// Degrades the active root [`Theme`] to fit within the specified [`ColorCapability`]
+    /// (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub fn with_color_capability(self, capability: ColorCapability) -> Self {
+        let resolved = self.theme().resolve(capability);
+        self.set_theme(resolved);
+        self
+    }
+
+    /// Detects the terminal's [`ColorCapability`] from the environment and degrades the active
+    /// root [`Theme`] to match it, returning the detected capability (**RFC-0001 §11.1**).
+    #[inline]
+    pub fn adapt_theme_for_terminal(&self) -> ColorCapability {
+        let capability = ColorCapability::detect();
+        let resolved = self.theme().resolve(capability);
+        self.set_theme_if_changed(resolved);
+        capability
+    }
+
+    /// Returns the root [`Signal<Theme>`] handle provided to mounted component trees
+    /// (**RFC-0001 §11.1**).
+    #[inline]
+    #[must_use]
+    pub const fn theme_signal(&self) -> Signal<Theme> {
+        self.theme_signal
+    }
+
+    /// Returns a clone of the current root [`Theme`] without registering a reactive dependency.
+    #[inline]
+    #[must_use]
+    pub fn theme(&self) -> Theme {
+        self.theme_signal.get_untracked(&self.reactive_graph)
+    }
+
+    /// Updates the root [`Theme`], automatically invalidating all components subscribed to
+    /// [`Runtime::theme_signal`] (**RFC-0001 §11.1**).
+    #[inline]
+    pub fn set_theme(&self, theme: Theme) {
+        self.theme_signal.set(&self.reactive_graph, theme);
+    }
+
+    /// Updates the root [`Theme`] only if it differs from the current theme, returning `true`
+    /// when subscribers were invalidated (**RFC-0001 §11.1**).
+    #[inline]
+    pub fn set_theme_if_changed(&self, theme: Theme) -> bool {
+        self.theme_signal
+            .set_if_changed(&self.reactive_graph, theme)
     }
 
     /// Mounts a root component into the arena at depth 0, executing initial lifecycle and render passes.
