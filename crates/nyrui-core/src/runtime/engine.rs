@@ -11,8 +11,8 @@ use super::scheduler::Scheduler;
 use super::task::TaskTracker;
 use crate::action::AppContext;
 use crate::events::{
-    DispatchResult, EventDispatcher, EventPropagation, KeyCode, KeyEventKind, MouseEventKind,
-    OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
+    DispatchResult, EventDispatcher, EventPropagation, KeyCode, KeyEventKind, KeyModifiers,
+    MouseEventKind, OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
 };
 use crate::focus::{FocusContext, FocusDirection, FocusError, FocusManager, FocusTransition};
 use crate::id::NodeId;
@@ -444,30 +444,40 @@ impl Runtime {
     }
 
     /// Dispatches a normalized [`UiEvent`] using the runtime's active focus and active
-    /// [`OverlayManager`] stack, enforcing modal `close_on_escape` and
-    /// `close_on_backdrop_click` policies (**RFC-0001 §8.1 & §9.2**).
+    /// [`OverlayManager`] stack, handling `Tab` / `Shift+Tab` focus traversal (trapped inside
+    /// any active focus-trapping overlay) as well as modal `close_on_escape` and
+    /// `close_on_backdrop_click` policies (**RFC-0001 §8.1, §9.1, & §9.2**).
     pub fn handle_event(&mut self, root: NodeId, event: &UiEvent) -> DispatchResult {
         let layers = self.overlays.layers();
         let focused = self.active_focus();
-        let top_before = self.overlays.top().copied();
+        let escapable_before = self.overlays.top_escapable().copied();
         let top_blocking_before = self.overlays.top_blocking().copied();
 
         let mut result = self.dispatch_event(root, focused, &layers, event);
 
         if !result.is_stopped() {
             match event {
-                UiEvent::Key(key)
-                    if key.code == KeyCode::Esc
-                        && key.modifiers.is_empty()
-                        && matches!(key.kind, KeyEventKind::Press) =>
-                {
-                    if let Some(top) = top_before {
-                        if top.config.close_on_escape {
-                            self.close_overlay(top.id);
+                UiEvent::Key(key) if matches!(key.kind, KeyEventKind::Press) => match key.code {
+                    KeyCode::Tab if key.modifiers.is_empty() => {
+                        self.focus_next();
+                        result.propagation = EventPropagation::Stop;
+                    }
+                    KeyCode::BackTab => {
+                        self.focus_prev();
+                        result.propagation = EventPropagation::Stop;
+                    }
+                    KeyCode::Tab if key.modifiers == KeyModifiers::SHIFT => {
+                        self.focus_prev();
+                        result.propagation = EventPropagation::Stop;
+                    }
+                    KeyCode::Esc if key.modifiers.is_empty() => {
+                        if let Some(escapable) = escapable_before {
+                            self.close_overlay(escapable.id);
                             result.propagation = EventPropagation::Stop;
                         }
                     }
-                }
+                    _ => {}
+                },
                 UiEvent::Mouse(mouse)
                     if result.target.is_none() && matches!(mouse.kind, MouseEventKind::Down(_)) =>
                 {

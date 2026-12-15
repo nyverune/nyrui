@@ -199,6 +199,41 @@ impl OverlayManager {
         self.entries.iter().rev().find(|e| e.config.backdrop)
     }
 
+    /// Returns the topmost currently mounted [`OverlayEntry`] with `config.trap_focus == true`,
+    /// if any.
+    #[inline]
+    #[must_use]
+    pub fn top_focus_trap(&self) -> Option<&OverlayEntry> {
+        self.entries.iter().rev().find(|e| e.config.trap_focus)
+    }
+
+    /// Returns the topmost overlay eligible to be dismissed by an `Escape` key press
+    /// (**RFC-0001 §9.2**).
+    ///
+    /// Walks from topmost down to bottommost, skipping passive non-blocking, non-trapping
+    /// floating overlays (`!backdrop && !trap_focus && !close_on_escape`, such as toast
+    /// notifications). Stops immediately if a blocking or focus-trapping modal has
+    /// `close_on_escape == false` so `Escape` cannot leak past a non-dismissible modal.
+    #[must_use]
+    pub fn top_escapable(&self) -> Option<&OverlayEntry> {
+        for entry in self.entries.iter().rev() {
+            if entry.config.close_on_escape {
+                return Some(entry);
+            }
+            if entry.config.backdrop || entry.config.trap_focus {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Returns `true` if any active overlay currently traps keyboard focus.
+    #[inline]
+    #[must_use]
+    pub fn has_focus_trap(&self) -> bool {
+        self.entries.iter().any(|e| e.config.trap_focus)
+    }
+
     /// Looks up an active [`OverlayEntry`] by its [`OverlayId`].
     #[inline]
     #[must_use]
@@ -488,6 +523,230 @@ fn tighten_wrapper_overlay_rect(arena: &mut Arena, root: NodeId) {
     for id in wrapper_chain {
         if let Some(node) = arena.get_mut(id) {
             node.rect = resolved_rect;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{KeyCode, KeyEvent, KeyModifiers, UiEvent};
+    use crate::layout::Column;
+    use crate::runtime::Runtime;
+
+    #[test]
+    fn tab_and_shift_tab_stay_inside_modal_and_esc_restores_previous_focus() {
+        let mut runtime = Runtime::new();
+        let main_root = runtime.mount_root(
+            Column::new()
+                .child(UiNode::text("Base A").focusable(true))
+                .child(UiNode::text("Base B").focusable(true))
+                .into_descriptor(),
+        );
+
+        let base_children = runtime
+            .arena
+            .get(main_root)
+            .expect("main_root")
+            .children
+            .clone();
+        let base_b = base_children[1];
+
+        runtime.focus_node(base_b).expect("focus Base B");
+        assert_eq!(runtime.active_focus(), Some(base_b));
+        assert_eq!(runtime.focus.depth(), 1);
+
+        let modal_id = runtime.open_modal(
+            ModalConfig::new().trap_focus(true).close_on_escape(true),
+            Column::new()
+                .child(UiNode::text("Modal Second").focusable(true).tab_index(2))
+                .child(UiNode::text("Modal First").focusable(true).tab_index(1))
+                .child(
+                    UiNode::text("Modal Disabled")
+                        .focusable(true)
+                        .disabled(true),
+                ),
+        );
+        let modal_root = runtime.overlays.root_of(modal_id).expect("modal root");
+        let modal_children = runtime
+            .arena
+            .get(modal_root)
+            .expect("modal_root")
+            .children
+            .clone();
+        let modal_second = modal_children[0];
+        let modal_first = modal_children[1];
+
+        assert!(runtime.overlays.has_focus_trap());
+        assert_eq!(runtime.focus.depth(), 2);
+        assert_eq!(runtime.active_focus(), None);
+        assert!(!runtime.arena.get(base_b).expect("base_b").is_focused());
+
+        let tab = UiEvent::key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let back_tab = UiEvent::key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        let shift_tab = UiEvent::key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT));
+        let esc = UiEvent::key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Tab cycles strictly within the modal (respecting tab_index, skipping disabled).
+        assert!(runtime.handle_event(main_root, &tab).is_stopped());
+        assert_eq!(runtime.active_focus(), Some(modal_first));
+
+        assert!(runtime.handle_event(main_root, &tab).is_stopped());
+        assert_eq!(runtime.active_focus(), Some(modal_second));
+
+        // Wrapping around stays inside the modal and never reaches Base A / Base B.
+        assert!(runtime.handle_event(main_root, &tab).is_stopped());
+        assert_eq!(runtime.active_focus(), Some(modal_first));
+
+        // Shift+Tab (both BackTab and Tab+SHIFT) cycles backward strictly within the modal.
+        assert!(runtime.handle_event(main_root, &back_tab).is_stopped());
+        assert_eq!(runtime.active_focus(), Some(modal_second));
+
+        assert!(runtime.handle_event(main_root, &shift_tab).is_stopped());
+        assert_eq!(runtime.active_focus(), Some(modal_first));
+
+        // Esc closes the modal, pops FocusContext, and restores exact previous NodeId (base_b).
+        assert!(runtime.handle_event(main_root, &esc).is_stopped());
+        assert!(runtime.overlays.is_empty());
+        assert!(!runtime.overlays.has_focus_trap());
+        assert_eq!(runtime.focus.depth(), 1);
+        assert_eq!(runtime.active_focus(), Some(base_b));
+        assert!(runtime.arena.get(base_b).expect("base_b").is_focused());
+    }
+
+    #[test]
+    fn standalone_overlay_manager_and_focus_manager_trap_and_restore() {
+        let mut arena = Arena::new();
+        let dirty = Cell::new(false);
+
+        let base_root = mount_node(
+            &mut arena,
+            None,
+            0,
+            Column::new()
+                .child(UiNode::text("Base 1").focusable(true))
+                .child(UiNode::text("Base 2").focusable(true))
+                .into_descriptor(),
+            &dirty,
+        );
+        let base_1 = arena.get(base_root).expect("base_root").children[0];
+
+        let mut focus = FocusManager::with_root(base_root);
+        focus.rebuild_focusables(&arena);
+        focus
+            .focus(&mut arena, base_1, &dirty)
+            .expect("focus base_1");
+        assert_eq!(focus.active_focus(), Some(base_1));
+
+        let mut overlays = OverlayManager::new();
+        let modal_id = overlays.open_modal(
+            ModalConfig::new().trap_focus(true),
+            Column::new()
+                .child(UiNode::text("Ok").focusable(true))
+                .child(UiNode::text("Cancel").focusable(true)),
+        );
+        let opened = overlays.reconcile(&mut arena, &mut focus, &dirty);
+        assert_eq!(opened.opened, vec![modal_id]);
+        assert_eq!(focus.depth(), 2);
+
+        let modal_root = overlays.root_of(modal_id).expect("modal root");
+        let modal_children = arena.get(modal_root).expect("modal_root").children.clone();
+        assert_eq!(
+            focus.focus_next(&mut arena, &dirty).current,
+            Some(modal_children[0])
+        );
+        assert_eq!(
+            focus.focus_next(&mut arena, &dirty).current,
+            Some(modal_children[1])
+        );
+        assert_eq!(
+            focus.focus_next(&mut arena, &dirty).current,
+            Some(modal_children[0])
+        );
+
+        // Close modal -> pops FocusContext and restores base_1.
+        overlays.close(modal_id);
+        let closed = overlays.reconcile(&mut arena, &mut focus, &dirty);
+        assert_eq!(closed.closed, vec![modal_id]);
+        assert_eq!(focus.depth(), 1);
+        assert_eq!(focus.active_focus(), Some(base_1));
+        assert!(!arena.contains(modal_root));
+    }
+
+    #[test]
+    fn modal_without_focusables_traps_tab_and_restores_prior_focus() {
+        let mut runtime = Runtime::new();
+        let main_root = runtime.mount_root(
+            Column::new()
+                .child(UiNode::text("Base Focusable").focusable(true))
+                .into_descriptor(),
+        );
+        let base_node = runtime.arena.get(main_root).expect("main").children[0];
+        runtime.focus_node(base_node).expect("focus base_node");
+
+        let modal_id = runtime.open_modal(
+            ModalConfig::new().trap_focus(true),
+            UiNode::text("Read-only notice"),
+        );
+        assert_eq!(runtime.focus.depth(), 2);
+        assert_eq!(runtime.active_focus(), None);
+
+        // Tab / Shift+Tab must NOT leak back to base_node.
+        assert_eq!(runtime.focus_next().current, None);
+        assert_eq!(runtime.focus_prev().current, None);
+        assert!(
+            !runtime
+                .arena
+                .get(base_node)
+                .expect("base_node")
+                .is_focused()
+        );
+
+        assert!(runtime.close_overlay(modal_id));
+        assert_eq!(runtime.focus.depth(), 1);
+        assert_eq!(runtime.active_focus(), Some(base_node));
+        assert!(
+            runtime
+                .arena
+                .get(base_node)
+                .expect("base_node")
+                .is_focused()
+        );
+    }
+
+    #[test]
+    fn top_escapable_skips_passive_toast_but_stops_at_persistent_modal() {
+        let mut runtime = Runtime::new();
+        let _main = runtime.mount_root(UiNode::text("Main").into_descriptor_for_test());
+
+        let dismissible = runtime.open_modal(
+            ModalConfig::new().close_on_escape(true),
+            UiNode::text("Dismissible"),
+        );
+        let toast = runtime.open_floating(UiNode::text("Toast"));
+
+        // Passive toast on top does not shadow the escapable modal beneath it.
+        assert_eq!(runtime.overlays.top().map(|e| e.id), Some(toast));
+        assert_eq!(
+            runtime.overlays.top_escapable().map(|e| e.id),
+            Some(dismissible)
+        );
+
+        // Adding a persistent blocking modal on top stops Escape from reaching dismissible.
+        let _persistent = runtime.open_modal(
+            ModalConfig::new().close_on_escape(false),
+            UiNode::text("Saving..."),
+        );
+        assert_eq!(runtime.overlays.top_escapable(), None);
+    }
+
+    trait TestDescriptorExt {
+        fn into_descriptor_for_test(self) -> ComponentDescriptor;
+    }
+
+    impl TestDescriptorExt for UiNode {
+        fn into_descriptor_for_test(self) -> ComponentDescriptor {
+            ui_node_into_root_descriptor(self)
         }
     }
 }

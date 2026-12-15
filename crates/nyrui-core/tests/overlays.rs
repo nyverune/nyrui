@@ -1136,6 +1136,210 @@ fn overlay_update_and_same_frame_open_close_are_clean() {
     assert!(runtime.overlays.is_empty());
 }
 
+// -----------------------------------------------------------------------------
+// 5. Keyboard Tab / Shift+Tab Trapping & Unmounted Saved Focus Recovery
+// -----------------------------------------------------------------------------
+
+fn tab_key() -> UiEvent {
+    UiEvent::key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+}
+
+fn shift_tab_key() -> UiEvent {
+    UiEvent::key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
+}
+
+#[test]
+fn tab_and_shift_tab_events_stay_trapped_and_esc_fires_on_focus_restoration() {
+    let mut runtime = Runtime::new();
+    let trace = new_trace();
+    let reg = Rc::new(RefCell::new(Vec::new()));
+
+    let main_root = runtime.mount_root(
+        Column::new()
+            .child(tracked_leaf("base_1", &trace, &reg))
+            .child(tracked_leaf("base_2", &trace, &reg))
+            .into_descriptor(),
+    );
+
+    let base_2 = lookup_node(&reg, "base_2");
+    runtime.focus_node(base_2).expect("focus base_2");
+    trace.borrow_mut().clear();
+
+    runtime.open_modal(
+        ModalConfig::new().trap_focus(true).close_on_escape(true),
+        Column::new()
+            .child(tracked_leaf("modal_second", &trace, &reg).tab_index(2))
+            .child(tracked_leaf("modal_first", &trace, &reg).tab_index(1))
+            .child(tracked_leaf("modal_disabled", &trace, &reg).disabled(true)),
+    );
+    let modal_first = lookup_node(&reg, "modal_first");
+    let modal_second = lookup_node(&reg, "modal_second");
+
+    // Tab cycles strictly within modal: modal_first -> modal_second -> modal_first.
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_first));
+
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_second));
+
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_first));
+
+    // Shift+Tab cycles backward strictly within modal: modal_first -> modal_second.
+    assert!(
+        runtime
+            .handle_event(main_root, &shift_tab_key())
+            .is_stopped()
+    );
+    assert_eq!(runtime.active_focus(), Some(modal_second));
+
+    // Pressing Esc closes the modal and restores focus (`on_focus`) to exact prior NodeId `base_2`.
+    assert!(runtime.handle_event(main_root, &esc_key()).is_stopped());
+    assert!(runtime.overlays.is_empty());
+    assert_eq!(runtime.focus.depth(), 1);
+    assert_eq!(runtime.active_focus(), Some(base_2));
+
+    let focus_events: Vec<_> = trace
+        .borrow()
+        .iter()
+        .filter(|s| s.starts_with("focus:") || s.starts_with("blur:"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        focus_events,
+        vec![
+            "blur:base_2",
+            "focus:modal_first",
+            "blur:modal_first",
+            "focus:modal_second",
+            "blur:modal_second",
+            "focus:modal_first",
+            "blur:modal_first",
+            "focus:modal_second",
+            "blur:modal_second",
+            "focus:base_2",
+        ]
+    );
+}
+
+#[derive(Clone)]
+struct DynamicBaseProps {
+    show_middle: Signal<bool>,
+    trace: TraceLog,
+    registry: Rc<RefCell<Vec<(&'static str, NodeId)>>>,
+}
+
+impl Props for DynamicBaseProps {}
+
+struct DynamicBase;
+
+impl Component for DynamicBase {
+    type Props = DynamicBaseProps;
+    type Message = ();
+
+    fn create(_props: &Self::Props, _ctx: &mut ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn render(&self, props: &Self::Props, ctx: &RenderContext<Self>) -> UiNode {
+        let mut col = Column::new().child(tracked_leaf("base_a", &props.trace, &props.registry));
+        if props.show_middle.get(ctx) {
+            col = col.child(tracked_leaf("base_b", &props.trace, &props.registry));
+        }
+        col.child(tracked_leaf("base_c", &props.trace, &props.registry))
+            .into_node()
+    }
+}
+
+#[test]
+fn closing_modal_recovers_focus_when_saved_base_node_unmounted_in_background() {
+    let mut runtime = Runtime::new();
+    let show_middle = runtime.reactive_graph.create_signal(true);
+    let trace = new_trace();
+    let reg = Rc::new(RefCell::new(Vec::new()));
+
+    let main_root = runtime.mount_root(ComponentDescriptor::of::<DynamicBase>(
+        DynamicBaseProps {
+            show_middle,
+            trace: trace.clone(),
+            registry: reg.clone(),
+        },
+        NodeKey::explicit("dynamic_base"),
+    ));
+
+    let base_b = lookup_node(&reg, "base_b");
+    let base_c = lookup_node(&reg, "base_c");
+
+    runtime.focus_node(base_b).expect("focus base_b");
+    assert_eq!(runtime.active_focus(), Some(base_b));
+
+    // Open a focus-trapping modal and focus its inner button.
+    runtime.open_modal(
+        ModalConfig::new()
+            .trap_focus(true)
+            .close_on_escape(true)
+            .auto_focus(true),
+        Column::new().child(tracked_leaf("modal_ok", &trace, &reg)),
+    );
+    let modal_ok = lookup_node(&reg, "modal_ok");
+    assert_eq!(runtime.active_focus(), Some(modal_ok));
+
+    // Unmount `base_b` in the underlying view while the modal is open.
+    show_middle.set(&runtime, false);
+    runtime.flush();
+    assert!(!runtime.arena.contains(base_b));
+    assert_eq!(runtime.active_focus(), Some(modal_ok));
+
+    // Closing the modal via Esc must NOT restore unmounted `base_b`; it recovers to `base_c`.
+    trace.borrow_mut().clear();
+    assert!(runtime.handle_event(main_root, &esc_key()).is_stopped());
+    assert!(runtime.overlays.is_empty());
+    assert_eq!(runtime.focus.depth(), 1);
+    assert_eq!(runtime.active_focus(), Some(base_c));
+    assert!(runtime.arena.get(base_c).expect("base_c").is_focused());
+    assert!(trace.borrow().contains(&"focus:base_c".to_string()));
+}
+
+#[test]
+fn passive_toast_above_modal_preserves_modal_tab_trap_and_esc_dismissal() {
+    let mut runtime = Runtime::new();
+    let trace = new_trace();
+    let reg = Rc::new(RefCell::new(Vec::new()));
+
+    let main_root = runtime.mount_root(
+        Column::new()
+            .child(tracked_leaf("base_btn", &trace, &reg))
+            .into_descriptor(),
+    );
+    let base_btn = lookup_node(&reg, "base_btn");
+    runtime.focus_node(base_btn).expect("focus base_btn");
+
+    let modal_id = runtime.open_modal(
+        ModalConfig::new().trap_focus(true).close_on_escape(true),
+        Column::new()
+            .child(tracked_leaf("modal_1", &trace, &reg))
+            .child(tracked_leaf("modal_2", &trace, &reg)),
+    );
+    let toast_id = runtime.open_floating(UiNode::text("Copied!"));
+
+    let modal_1 = lookup_node(&reg, "modal_1");
+    let modal_2 = lookup_node(&reg, "modal_2");
+
+    // Tab stays trapped inside the modal even with a passive floating toast above it.
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_1));
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_2));
+    assert!(runtime.handle_event(main_root, &tab_key()).is_stopped());
+    assert_eq!(runtime.active_focus(), Some(modal_1));
+
+    // Esc skips the passive toast, closes the modal, and restores base_btn focus.
+    assert!(runtime.handle_event(main_root, &esc_key()).is_stopped());
+    assert!(!runtime.overlays.is_open(modal_id));
+    assert!(runtime.overlays.is_open(toast_id));
+    assert_eq!(runtime.active_focus(), Some(base_btn));
+}
+
 trait UiNodeExt {
     fn into_descriptor_or_stack(self) -> ComponentDescriptor;
 }
