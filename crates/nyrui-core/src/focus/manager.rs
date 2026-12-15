@@ -348,6 +348,59 @@ impl FocusManager {
         Some((popped, FocusTransition::new(previous, restored)))
     }
 
+    /// Removes the [`FocusContext`] layer rooted at `root` from the focus stack (never
+    /// removing the base layer at index `0`).
+    ///
+    /// - If the matching layer is on top of the stack, delegates to [`FocusManager::pop_context`]
+    ///   so active focus is blurred and restored to the underlying layer.
+    /// - If the matching layer is covered beneath another modal layer (out-of-order overlay
+    ///   dismissal), removes it silently without disturbing the active top layer.
+    pub fn remove_context_by_root(
+        &mut self,
+        arena: &mut Arena,
+        root: NodeId,
+        dirty_cell: &Cell<bool>,
+    ) -> Option<(FocusContext, FocusTransition)> {
+        if self.stack.len() <= 1 {
+            return None;
+        }
+
+        if self.active_context().root == Some(root) {
+            return self.pop_context(arena, dirty_cell);
+        }
+
+        let idx = (1..self.stack.len())
+            .rev()
+            .find(|&i| self.stack[i].root == Some(root))?;
+
+        let removed = self.stack.remove(idx);
+        let active = self.active_focus();
+        Some((removed, FocusTransition::new(active, active)))
+    }
+
+    /// Updates the subtree `root` of a stacked non-base [`FocusContext`] layer from `old_root`
+    /// to `new_root` and refreshes its collected focusables.
+    ///
+    /// Returns `true` if a matching layer was found and updated.
+    pub fn replace_context_root(
+        &mut self,
+        arena: &Arena,
+        old_root: NodeId,
+        new_root: NodeId,
+    ) -> bool {
+        let Some(idx) = (1..self.stack.len())
+            .rev()
+            .find(|&i| self.stack[i].root == Some(old_root))
+        else {
+            return false;
+        };
+
+        let ctx = &mut self.stack[idx];
+        ctx.root = Some(new_root);
+        refresh_context_focusables(arena, ctx);
+        true
+    }
+
     /// Notifies the focus manager that `unmounted_id` (and its subtree) is being or has been
     /// unmounted, evacuating focus to the nearest focusable sibling or parent focus group
     /// if the currently focused node is affected (**RFC-0001 §9.1**).

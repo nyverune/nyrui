@@ -4,6 +4,7 @@ use super::Component;
 use crate::action::{Action, ActionDispatcher, AppContext, AppError};
 use crate::callback::Callback;
 use crate::id::NodeId;
+use crate::overlays::OverlayHandle;
 use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
 use crate::runtime::arena::Arena;
 use crate::runtime::channel::UiSender;
@@ -31,6 +32,7 @@ pub struct ComponentContext<'a, C: ?Sized> {
     ui_sender: Option<UiSender>,
     task_tracker: Option<TaskTracker>,
     app_context: Option<Arc<AppContext>>,
+    overlays: Option<OverlayHandle>,
     _marker: PhantomData<fn() -> C>,
 }
 
@@ -48,6 +50,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -69,6 +72,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -86,6 +90,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -108,6 +113,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -125,6 +131,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -142,6 +149,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -177,6 +185,26 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
     pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
         self.app_context = Some(app_context);
         self
+    }
+
+    /// Attaches a shared [`OverlayHandle`] to this execution context (**RFC-0001 §9.2**).
+    #[inline]
+    #[must_use]
+    pub fn with_overlays(mut self, overlays: OverlayHandle) -> Self {
+        self.overlays = Some(overlays);
+        self
+    }
+
+    /// Returns a handle to the runtime's [`OverlayManager`](crate::overlays::OverlayManager)
+    /// for opening, updating, and closing modal and floating overlays (**RFC-0001 §9.2**).
+    ///
+    /// If this context is not bound to a runtime [`Arena`], returns a fresh detached
+    /// [`OverlayHandle`] so callers can invoke `ctx.overlays().open_modal(...)` without
+    /// panicking in standalone unit tests.
+    #[inline]
+    #[must_use]
+    pub fn overlays(&self) -> OverlayHandle {
+        self.overlays.clone().unwrap_or_default()
     }
 
     /// Returns the shared [`Arc<AppContext>`] bound to this context (or provided via an
@@ -322,6 +350,7 @@ impl<'a, C: ?Sized> ComponentContext<'a, C> {
             ui_sender: self.ui_sender.clone(),
             task_tracker: self.task_tracker.clone(),
             app_context: self.app_context.clone(),
+            overlays: self.overlays.clone(),
             _marker: PhantomData,
         }
     }
@@ -454,6 +483,7 @@ impl<C: ?Sized> fmt::Debug for ComponentContext<'_, C> {
             .field("has_arena", &self.arena.is_some())
             .field("has_ui_sender", &self.ui_sender.is_some())
             .field("has_app_context", &self.app_context.is_some())
+            .field("has_overlays", &self.overlays.is_some())
             .finish()
     }
 }
@@ -471,6 +501,7 @@ pub struct RenderContext<'a, C: ?Sized> {
     ui_sender: Option<UiSender>,
     task_tracker: Option<TaskTracker>,
     app_context: Option<Arc<AppContext>>,
+    overlays: Option<OverlayHandle>,
     _marker: PhantomData<fn() -> C>,
 }
 
@@ -488,6 +519,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -509,6 +541,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -526,6 +559,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -548,6 +582,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -565,6 +600,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: None,
             task_tracker: None,
             app_context: None,
+            overlays: None,
             _marker: PhantomData,
         }
     }
@@ -582,6 +618,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: arena.ui_sender.clone(),
             task_tracker: arena.task_tracker.clone(),
             app_context: arena.app_context.clone(),
+            overlays: arena.overlay_handle.clone(),
             _marker: PhantomData,
         }
     }
@@ -616,6 +653,22 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
     pub fn with_app_context(mut self, app_context: Arc<AppContext>) -> Self {
         self.app_context = Some(app_context);
         self
+    }
+
+    /// Attaches a shared [`OverlayHandle`] to this rendering context (**RFC-0001 §9.2**).
+    #[inline]
+    #[must_use]
+    pub fn with_overlays(mut self, overlays: OverlayHandle) -> Self {
+        self.overlays = Some(overlays);
+        self
+    }
+
+    /// Returns a handle to the runtime's [`OverlayManager`](crate::overlays::OverlayManager)
+    /// for opening, updating, and closing modal and floating overlays (**RFC-0001 §9.2**).
+    #[inline]
+    #[must_use]
+    pub fn overlays(&self) -> OverlayHandle {
+        self.overlays.clone().unwrap_or_default()
     }
 
     /// Returns the shared [`Arc<AppContext>`] bound to this context (or provided via an
@@ -750,6 +803,7 @@ impl<'a, C: ?Sized> RenderContext<'a, C> {
             ui_sender: self.ui_sender.clone(),
             task_tracker: self.task_tracker.clone(),
             app_context: self.app_context.clone(),
+            overlays: self.overlays.clone(),
             _marker: PhantomData,
         }
     }
@@ -815,6 +869,7 @@ impl<C: ?Sized> fmt::Debug for RenderContext<'_, C> {
             .field("has_arena", &self.arena.is_some())
             .field("has_ui_sender", &self.ui_sender.is_some())
             .field("has_app_context", &self.app_context.is_some())
+            .field("has_overlays", &self.overlays.is_some())
             .finish()
     }
 }

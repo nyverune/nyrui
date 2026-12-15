@@ -11,12 +11,15 @@ use super::scheduler::Scheduler;
 use super::task::TaskTracker;
 use crate::action::AppContext;
 use crate::events::{
-    DispatchResult, EventDispatcher, OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
+    DispatchResult, EventDispatcher, EventPropagation, KeyCode, KeyEventKind, MouseEventKind,
+    OverlayLayer, UiEvent, hit_test, hit_test_with_overlays,
 };
 use crate::focus::{FocusContext, FocusDirection, FocusError, FocusManager, FocusTransition};
 use crate::id::NodeId;
 use crate::layout::{LayoutResult, Rect, compute_layout_with_dirty};
+use crate::node::UiNode;
 use crate::node::component::ComponentDescriptor;
+use crate::overlays::{ModalConfig, OverlayId, OverlayManager, OverlayReconcileResult};
 use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
 use crate::renderer::{DrawResult, RatatuiRenderer};
 use crate::theme::{ColorCapability, Theme};
@@ -50,6 +53,9 @@ pub struct Runtime {
     pub events: EventDispatcher,
     /// Focus stack and keyboard Tab traversal manager (**RFC-0001 §9.1**).
     pub focus: FocusManager,
+    /// Overlay stack manager coordinating modals, floating layers, and focus trapping
+    /// (**RFC-0001 §9.2**).
+    pub overlays: OverlayManager,
     /// Shared application context cloned into `ComponentContext::dispatch` tasks
     /// (**RFC-0002 §6.2**).
     pub app_context: Arc<AppContext>,
@@ -76,13 +82,15 @@ impl Runtime {
         let message_queue = MessageQueue::new();
         let app_context = Arc::new(AppContext::new());
         let theme_signal = reactive_graph.create_signal(Theme::default());
+        let overlays = OverlayManager::new();
         let arena = Arena::new()
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
             .with_message_queue(message_queue.clone())
             .with_app_context(app_context.clone())
-            .with_theme_signal(theme_signal);
+            .with_theme_signal(theme_signal)
+            .with_overlay_handle(overlays.handle());
         let scheduler = Scheduler::new();
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -99,6 +107,7 @@ impl Runtime {
             task_tracker,
             events,
             focus,
+            overlays,
             app_context,
             theme_signal,
         }
@@ -114,13 +123,15 @@ impl Runtime {
         let message_queue = MessageQueue::new();
         let app_context = Arc::new(AppContext::new());
         let theme_signal = reactive_graph.create_signal(Theme::default());
+        let overlays = OverlayManager::new();
         let arena = Arena::with_capacity(capacity)
             .with_reactive_graph(reactive_graph.clone())
             .with_task_tracker(task_tracker.clone())
             .with_ui_sender(ui_sender.clone())
             .with_message_queue(message_queue.clone())
             .with_app_context(app_context.clone())
-            .with_theme_signal(theme_signal);
+            .with_theme_signal(theme_signal)
+            .with_overlay_handle(overlays.handle());
         let scheduler = Scheduler::with_capacity(capacity);
         let dirty_cell = Cell::new(false);
         let events = EventDispatcher::new();
@@ -137,6 +148,7 @@ impl Runtime {
             task_tracker,
             events,
             focus,
+            overlays,
             app_context,
             theme_signal,
         }
@@ -235,18 +247,121 @@ impl Runtime {
         root_id
     }
 
-    /// Executes the Phase 4 top-down Layout Pass (**RFC-0001 §4.2 & §10.1**) for the subtree
-    /// rooted at `root` within `viewport`, caching every mounted node's [`Rect`] in
-    /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect) and invoking
-    /// [`Component::on_resize`](crate::component::Component::on_resize) for resized components.
+    /// Opens a modal overlay on top of the overlay stack and immediately reconciles it,
+    /// mounting its subtree and pushing a trapped [`FocusContext`] when `config.trap_focus`
+    /// is `true` (**RFC-0001 §9.2**).
+    pub fn open_modal(&mut self, config: ModalConfig, node: impl Into<UiNode>) -> OverlayId {
+        let id = self.overlays.open_modal(config, node);
+        self.reconcile_overlays();
+        id
+    }
+
+    /// Opens a non-blocking floating overlay (`ModalConfig::floating()`) and immediately
+    /// reconciles it.
+    pub fn open_floating(&mut self, node: impl Into<UiNode>) -> OverlayId {
+        self.open_modal(ModalConfig::floating(), node)
+    }
+
+    /// Closes the overlay identified by `id` and immediately reconciles its unmount and
+    /// focus restoration. Returns `true` if the overlay was active and closed.
+    pub fn close_overlay(&mut self, id: OverlayId) -> bool {
+        self.overlays.close(id);
+        let res = self.reconcile_overlays();
+        res.closed.contains(&id)
+    }
+
+    /// Closes the topmost active overlay and immediately reconciles its unmount and focus
+    /// restoration. Returns the closed [`OverlayId`], or `None` if no overlays were active.
+    pub fn close_top_overlay(&mut self) -> Option<OverlayId> {
+        self.overlays.close_top();
+        let res = self.reconcile_overlays();
+        res.closed.into_iter().next()
+    }
+
+    /// Closes all active overlays in LIFO order and returns their dismissed [`OverlayId`]s.
+    pub fn close_all_overlays(&mut self) -> Vec<OverlayId> {
+        self.overlays.close_all();
+        self.reconcile_overlays().closed
+    }
+
+    /// Drains and applies all queued overlay commands (such as those issued via
+    /// `ctx.overlays().open_modal(...)` / `ctx.overlays().close(id)`), updating the [`Arena`],
+    /// [`FocusManager`], and [`Scheduler`] (**RFC-0001 §9.2**).
+    pub fn reconcile_overlays(&mut self) -> OverlayReconcileResult {
+        let result = self
+            .overlays
+            .reconcile(&mut self.arena, &mut self.focus, &self.dirty_cell);
+
+        for &transition in &result.focus_transitions {
+            self.enqueue_focus_dirty(transition);
+        }
+
+        for &updated_id in &result.updated {
+            if let Some(root) = self.overlays.root_of(updated_id) {
+                self.enqueue_dirty_subtree(root);
+            }
+        }
+
+        if !result.closed.is_empty() {
+            self.events.prune_unmounted_listeners(&self.arena);
+        }
+
+        result
+    }
+
+    /// Returns [`OverlayLayer`] descriptors for all active overlays in stacking order
+    /// (bottommost first, topmost last).
+    #[inline]
+    #[must_use]
+    pub fn overlay_layers(&self) -> Vec<OverlayLayer> {
+        self.overlays.layers()
+    }
+
+    /// Returns the mounted root [`NodeId`]s of all active overlays in stacking order
+    /// (bottommost first, topmost last).
+    #[inline]
+    #[must_use]
+    pub fn overlay_roots(&self) -> Vec<NodeId> {
+        self.overlays.roots()
+    }
+
+    /// Executes the Phase 4 Layout Pass for all currently active overlay subtrees within
+    /// `viewport` (**RFC-0001 §9.2 & §10.1**).
+    pub fn layout_overlays(&mut self, viewport: Rect) -> LayoutResult {
+        let result = self
+            .overlays
+            .layout_all(&mut self.arena, viewport, &self.dirty_cell);
+        for &id in &result.invalidated_nodes {
+            self.scheduler.enqueue(&self.arena, id);
+        }
+        result
+    }
+
+    /// Executes the Phase 4 top-down Layout Pass (**RFC-0001 §4.2, §9.2, & §10.1**) for the
+    /// subtree rooted at `root` (and any active overlays in `self.overlays`) within `viewport`,
+    /// caching every mounted node's [`Rect`] in [`InstanceNode::rect`](crate::runtime::InstanceNode::rect)
+    /// and invoking [`Component::on_resize`](crate::component::Component::on_resize) for resized components.
     ///
     /// Any component that calls `ctx.invalidate()` inside its `on_resize` hook is automatically
     /// enqueued into the dirty scheduler.
     pub fn layout(&mut self, root: NodeId, viewport: Rect) -> LayoutResult {
-        let result = compute_layout_with_dirty(&mut self.arena, root, viewport, &self.dirty_cell);
+        let mut result =
+            compute_layout_with_dirty(&mut self.arena, root, viewport, &self.dirty_cell);
         for &id in &result.invalidated_nodes {
             self.scheduler.enqueue(&self.arena, id);
         }
+
+        if !self.overlays.is_empty() {
+            let overlay_layout = self.layout_overlays(viewport);
+            result.nodes_laid_out += overlay_layout.nodes_laid_out;
+            result.resized_nodes.extend(overlay_layout.resized_nodes);
+            for id in overlay_layout.invalidated_nodes {
+                if !result.invalidated_nodes.contains(&id) {
+                    result.invalidated_nodes.push(id);
+                }
+            }
+        }
+
         result
     }
 
@@ -257,20 +372,26 @@ impl Runtime {
         self.arena.rect(id)
     }
 
-    /// Executes the Phase 5 Terminal Draw Pass (**RFC-0001 §4.2**) for the subtree rooted at
-    /// `root`, rendering primitive nodes into `frame` using their cached
-    /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect).
+    /// Executes the Phase 5 Terminal Draw Pass (**RFC-0001 §4.2 & §9.2**) for the subtree
+    /// rooted at `root` followed by all active overlays (clearing each overlay's [`Rect`] with
+    /// [`ratatui::widgets::Clear`] before drawing it).
     #[inline]
     pub fn draw(&self, frame: &mut Frame<'_>, root: NodeId) -> DrawResult {
-        RatatuiRenderer::new().draw(frame, &self.arena, root)
+        RatatuiRenderer::new().draw_with_overlay_manager(frame, &self.arena, root, &self.overlays)
     }
 
     /// Performs spatial mouse hit-testing against cached layout [`Rect`]s under `root`,
-    /// returning the deepest visible [`NodeId`] containing `(col, row)` (**RFC-0001 §8.1**).
+    /// automatically respecting active overlays in `self.overlays` and blocking underlying
+    /// layers when an active modal has `backdrop: true` (**RFC-0001 §8.1 & §9.2**).
     #[inline]
     #[must_use]
     pub fn hit_test(&self, root: NodeId, col: u16, row: u16) -> Option<NodeId> {
-        hit_test(&self.arena, root, col, row)
+        if self.overlays.is_empty() {
+            hit_test(&self.arena, root, col, row)
+        } else {
+            let layers = self.overlays.layers();
+            hit_test_with_overlays(&self.arena, root, &layers, col, row)
+        }
     }
 
     /// Performs spatial mouse hit-testing respecting overlay stacking order and blocking
@@ -289,6 +410,10 @@ impl Runtime {
 
     /// Dispatches a normalized [`UiEvent`] through the 3-phase Capture -> Target -> Bubble
     /// pipeline (**RFC-0001 §8.1**), scheduling any nodes invalidated during event handling.
+    ///
+    /// If `overlays` is empty and `self.overlays` contains active overlays, automatically
+    /// supplies `self.overlays.layers()` so modal backdrops and overlay target resolution
+    /// take effect.
     pub fn dispatch_event(
         &mut self,
         root: NodeId,
@@ -296,11 +421,19 @@ impl Runtime {
         overlays: &[OverlayLayer],
         event: &UiEvent,
     ) -> DispatchResult {
+        let managed_layers;
+        let effective_overlays = if overlays.is_empty() && !self.overlays.is_empty() {
+            managed_layers = self.overlays.layers();
+            managed_layers.as_slice()
+        } else {
+            overlays
+        };
+
         let result = self.events.dispatch(
             &mut self.arena,
             root,
             focused,
-            overlays,
+            effective_overlays,
             event,
             &self.dirty_cell,
         );
@@ -308,6 +441,61 @@ impl Runtime {
             self.scheduler.enqueue(&self.arena, id);
         }
         result
+    }
+
+    /// Dispatches a normalized [`UiEvent`] using the runtime's active focus and active
+    /// [`OverlayManager`] stack, enforcing modal `close_on_escape` and
+    /// `close_on_backdrop_click` policies (**RFC-0001 §8.1 & §9.2**).
+    pub fn handle_event(&mut self, root: NodeId, event: &UiEvent) -> DispatchResult {
+        let layers = self.overlays.layers();
+        let focused = self.active_focus();
+        let top_before = self.overlays.top().copied();
+        let top_blocking_before = self.overlays.top_blocking().copied();
+
+        let mut result = self.dispatch_event(root, focused, &layers, event);
+
+        if !result.is_stopped() {
+            match event {
+                UiEvent::Key(key)
+                    if key.code == KeyCode::Esc
+                        && key.modifiers.is_empty()
+                        && matches!(key.kind, KeyEventKind::Press) =>
+                {
+                    if let Some(top) = top_before {
+                        if top.config.close_on_escape {
+                            self.close_overlay(top.id);
+                            result.propagation = EventPropagation::Stop;
+                        }
+                    }
+                }
+                UiEvent::Mouse(mouse)
+                    if result.target.is_none() && matches!(mouse.kind, MouseEventKind::Down(_)) =>
+                {
+                    if let Some(blocking) = top_blocking_before {
+                        if blocking.config.close_on_backdrop_click {
+                            self.close_overlay(blocking.id);
+                            result.propagation = EventPropagation::Stop;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        result
+    }
+
+    /// Normalizes a raw [`crossterm::event::Event`] into a [`UiEvent`] and dispatches it
+    /// via [`Runtime::handle_event`].
+    ///
+    /// Returns `None` if `event` is a terminal window focus event (`FocusGained` / `FocusLost`).
+    pub fn handle_crossterm_event(
+        &mut self,
+        root: NodeId,
+        event: crossterm::event::Event,
+    ) -> Option<DispatchResult> {
+        let ui_event = UiEvent::from_crossterm(event)?;
+        Some(self.handle_event(root, &ui_event))
     }
 
     /// Normalizes a raw [`crossterm::event::Event`] into a [`UiEvent`] and dispatches it
@@ -325,9 +513,9 @@ impl Runtime {
         Some(self.dispatch_event(root, focused, overlays, &ui_event))
     }
 
-    /// Drains pending action messages, flushes all dirty nodes in top-down depth order,
-    /// and synchronizes the [`FocusManager`] (evacuating focus if the focused node was
-    /// unmounted or disabled during reconciliation).
+    /// Drains pending action messages, reconciles queued overlay commands, flushes all dirty
+    /// nodes in top-down depth order, and synchronizes the [`FocusManager`] (evacuating focus
+    /// if the focused node was unmounted or disabled during reconciliation).
     ///
     /// Returns the total number of components rendered during this flush pass.
     pub fn flush(&mut self) -> usize {
@@ -337,9 +525,18 @@ impl Runtime {
         let _ = self
             .message_queue
             .process_messages(&mut self.arena, &self.dirty_cell);
-        let rendered =
+        if self.overlays.has_pending() {
+            self.reconcile_overlays();
+        }
+        let mut rendered =
             self.scheduler
                 .flush(&mut self.arena, &self.reactive_graph, &self.dirty_cell);
+        if self.overlays.has_pending() {
+            self.reconcile_overlays();
+            rendered +=
+                self.scheduler
+                    .flush(&mut self.arena, &self.reactive_graph, &self.dirty_cell);
+        }
         let transition = self.focus.sync(&mut self.arena, &self.dirty_cell);
         self.enqueue_focus_dirty(transition);
         rendered
@@ -429,6 +626,27 @@ impl Runtime {
         }
     }
 
+    /// Recursively enqueues any component instances marked [`NodeFlags::DIRTY`] inside `root`
+    /// (descending through stateless layout wrappers).
+    fn enqueue_dirty_subtree(&mut self, root: NodeId) {
+        let Some(node) = self.arena.get(root) else {
+            return;
+        };
+        let is_dirty_component = node.flags.contains(NodeFlags::DIRTY) && node.instance.is_some();
+        let layout_children = if node.layout.is_some() {
+            node.children.clone()
+        } else {
+            Vec::new()
+        };
+
+        if is_dirty_component {
+            self.scheduler.enqueue(&self.arena, root);
+        }
+        for child_id in layout_children {
+            self.enqueue_dirty_subtree(child_id);
+        }
+    }
+
     /// Drains and processes all currently pending cross-thread background messages.
     ///
     /// Returns the number of successfully delivered messages.
@@ -449,7 +667,7 @@ impl Runtime {
         self.ui_sender.clone()
     }
 
-    /// Returns `true` if there are pending dirty nodes, messages, or active invalidations.
+    /// Returns `true` if there are pending dirty nodes, messages, overlay commands, or active invalidations.
     #[inline]
     #[must_use]
     pub fn is_dirty(&self) -> bool {
@@ -458,6 +676,7 @@ impl Runtime {
             || self.reactive_graph.has_dirty_nodes()
             || !self.message_queue.is_empty()
             || !self.ui_receiver.is_empty()
+            || self.overlays.has_pending()
     }
 
     /// Marks a specific node as dirty and enqueues it into the scheduler.
@@ -514,6 +733,7 @@ impl fmt::Debug for Runtime {
             .field("message_queue_len", &self.message_queue.len())
             .field("active_focus", &self.focus.active_focus())
             .field("focus_depth", &self.focus.depth())
+            .field("overlay_count", &self.overlays.len())
             .field("dirty", &self.is_dirty())
             .finish()
     }

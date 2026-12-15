@@ -11,6 +11,7 @@ pub mod focus;
 pub mod id;
 pub mod layout;
 pub mod node;
+pub mod overlays;
 pub mod props;
 pub mod reactivity;
 pub mod renderer;
@@ -44,6 +45,9 @@ pub use layout::{
     clip_buffer_to_viewport, clip_rect_to_viewport, compute_layout, compute_layout_with_dirty,
 };
 pub use node::{Children, ComponentDescriptor, SlotFn, TextComponent, TextNode, TextProps, UiNode};
+pub use overlays::{
+    ModalConfig, OverlayEntry, OverlayHandle, OverlayId, OverlayManager, OverlayReconcileResult,
+};
 pub use props::{Props, SharedStr};
 pub use reactivity::{
     Computed, ComputedId, ComputedState, ObserverId, ReactiveContext, ReactiveGraph, Signal,

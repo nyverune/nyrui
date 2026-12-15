@@ -13,6 +13,7 @@
 
 use crate::id::NodeId;
 use crate::layout::{LayoutKind, ScrollAreaState};
+use crate::overlays::OverlayManager;
 use crate::runtime::{Arena, Runtime};
 
 use ratatui::backend::{Backend, TestBackend};
@@ -96,7 +97,8 @@ impl RatatuiRenderer {
         result
     }
 
-    /// Convenience wrapper calling [`RatatuiRenderer::draw`] against a [`Runtime`].
+    /// Convenience wrapper calling [`RatatuiRenderer::draw_with_overlay_manager`] against a
+    /// [`Runtime`], drawing the main view tree followed by all active overlays in stacking order.
     #[inline]
     pub fn draw_runtime(
         &self,
@@ -104,7 +106,7 @@ impl RatatuiRenderer {
         runtime: &Runtime,
         root: NodeId,
     ) -> DrawResult {
-        self.draw(frame, &runtime.arena, root)
+        self.draw_with_overlay_manager(frame, &runtime.arena, root, &runtime.overlays)
     }
 
     /// Draws the main view tree rooted at `root` followed by each overlay subtree in `overlays`
@@ -141,6 +143,43 @@ impl RatatuiRenderer {
         result
     }
 
+    /// Draws the main view tree rooted at `root` followed by all active overlays managed by
+    /// `overlays` in stacking order (**RFC-0001 §9.2**).
+    ///
+    /// For each overlay whose [`ModalConfig::clear_background`](crate::overlays::ModalConfig::clear_background)
+    /// is `true`, renders [`ratatui::widgets::Clear`] over its cached bounding [`Rect`] before
+    /// drawing the overlay subtree so underlying text and cell styles do not bleed through.
+    pub fn draw_with_overlay_manager(
+        &self,
+        frame: &mut Frame<'_>,
+        arena: &Arena,
+        root: NodeId,
+        overlays: &OverlayManager,
+    ) -> DrawResult {
+        let frame_area = frame.area();
+        let mut result = DrawResult {
+            nodes_visited: 0,
+            nodes_culled: 0,
+            area: frame_area,
+        };
+
+        draw_subtree(frame, arena, root, frame_area, &mut result);
+
+        for entry in overlays.entries() {
+            if entry.config.clear_background {
+                if let Some(node) = arena.get(entry.root) {
+                    let clear_rect = node.rect.intersection(frame_area);
+                    if !clear_rect.is_empty() {
+                        frame.render_widget(Clear, clear_rect);
+                    }
+                }
+            }
+            draw_subtree(frame, arena, entry.root, frame_area, &mut result);
+        }
+
+        result
+    }
+
     /// Runs Phase 5 directly against any Ratatui [`Terminal`] using the already-cached
     /// [`InstanceNode::rect`](crate::runtime::InstanceNode::rect) values in `arena`.
     ///
@@ -164,8 +203,9 @@ impl RatatuiRenderer {
         Ok(draw_result)
     }
 
-    /// Executes Phase 4 (Layout Pass) against `frame.area()` followed immediately by Phase 5
-    /// (Terminal Draw Pass) on any Ratatui [`Terminal`] (`TestBackend` or `CrosstermBackend`).
+    /// Executes pending overlay reconciliation, Phase 4 (Layout Pass) for the main tree and
+    /// active overlays against `frame.area()`, followed immediately by Phase 5 (Terminal Draw
+    /// Pass) on any Ratatui [`Terminal`] (`TestBackend` or `CrosstermBackend`).
     ///
     /// # Errors
     ///
@@ -176,11 +216,15 @@ impl RatatuiRenderer {
         runtime: &mut Runtime,
         root: NodeId,
     ) -> io::Result<DrawResult> {
+        if runtime.overlays.has_pending() {
+            runtime.reconcile_overlays();
+        }
         let mut draw_result = DrawResult::default();
         terminal.draw(|frame| {
             let viewport = frame.area();
             runtime.layout(root, viewport);
-            draw_result = self.draw(frame, &runtime.arena, root);
+            draw_result =
+                self.draw_with_overlay_manager(frame, &runtime.arena, root, &runtime.overlays);
         })?;
         Ok(draw_result)
     }

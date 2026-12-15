@@ -4,6 +4,7 @@ use super::instance::InstanceNode;
 use super::slot::ArenaSlot;
 use crate::action::AppContext;
 use crate::id::NodeId;
+use crate::overlays::OverlayHandle;
 use crate::reactivity::{ReactiveContext, ReactiveGraph, Signal};
 use crate::theme::Theme;
 
@@ -33,6 +34,8 @@ pub struct Arena {
     pub app_context: Option<Arc<AppContext>>,
     /// Root reactive theme signal automatically provided to root nodes (**RFC-0001 §11.1**).
     pub theme_signal: Option<Signal<Theme>>,
+    /// Shared overlay command handle backing `ctx.overlays()` (**RFC-0001 §9.2**).
+    pub overlay_handle: Option<OverlayHandle>,
 }
 
 impl Arena {
@@ -50,6 +53,7 @@ impl Arena {
             message_queue: None,
             app_context: None,
             theme_signal: None,
+            overlay_handle: None,
         }
     }
 
@@ -67,6 +71,7 @@ impl Arena {
             message_queue: None,
             app_context: None,
             theme_signal: None,
+            overlay_handle: None,
         }
     }
 
@@ -171,6 +176,27 @@ impl Arena {
     #[must_use]
     pub const fn theme_signal(&self) -> Option<Signal<Theme>> {
         self.theme_signal
+    }
+
+    /// Attaches a shared [`OverlayHandle`] to this arena (**RFC-0001 §9.2**).
+    #[inline]
+    #[must_use]
+    pub fn with_overlay_handle(mut self, overlay_handle: OverlayHandle) -> Self {
+        self.overlay_handle = Some(overlay_handle);
+        self
+    }
+
+    /// Sets the shared [`OverlayHandle`] on this arena.
+    #[inline]
+    pub fn set_overlay_handle(&mut self, overlay_handle: OverlayHandle) {
+        self.overlay_handle = Some(overlay_handle);
+    }
+
+    /// Returns a reference to the attached [`OverlayHandle`], if any.
+    #[inline]
+    #[must_use]
+    pub fn overlay_handle(&self) -> Option<&OverlayHandle> {
+        self.overlay_handle.as_ref()
     }
 
     /// Returns the number of active nodes currently in the arena.
