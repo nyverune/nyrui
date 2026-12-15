@@ -48,6 +48,10 @@ pub enum FocusError {
     /// The target node or one of its ancestors is marked
     /// [`NodeFlags::DISABLED`](crate::runtime::NodeFlags::DISABLED).
     Disabled(NodeId),
+    /// The target node or one of its ancestors is marked
+    /// [`NodeFlags::SUSPENDED`](crate::runtime::NodeFlags::SUSPENDED) (e.g. an inactive
+    /// `keep_alive` route).
+    Suspended(NodeId),
     /// The target node is outside the active [`FocusContext`]'s trapped subtree root.
     OutsideActiveContext {
         /// The requested node that lies outside the active focus layer.
@@ -63,6 +67,7 @@ impl fmt::Display for FocusError {
             Self::NodeNotMounted(id) => write!(f, "cannot focus unmounted node {id:?}"),
             Self::NotFocusable(id) => write!(f, "node {id:?} is not marked FOCUSABLE"),
             Self::Disabled(id) => write!(f, "node {id:?} (or an ancestor) is DISABLED"),
+            Self::Suspended(id) => write!(f, "node {id:?} (or an ancestor) is SUSPENDED"),
             Self::OutsideActiveContext { target, root } => {
                 write!(
                     f,

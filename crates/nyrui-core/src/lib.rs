@@ -15,6 +15,7 @@ pub mod overlays;
 pub mod props;
 pub mod reactivity;
 pub mod renderer;
+pub mod router;
 pub mod runtime;
 pub mod theme;
 
@@ -58,6 +59,10 @@ pub use renderer::{
     NativeWidgetComponent, NativeWidgetProps, NativeWidgetRefComponent, RatatuiRenderer,
     TerminalGuard, TerminalGuardConfig, buffer_to_string, install_panic_hook,
     is_panic_hook_installed,
+};
+pub use router::{
+    BeforeLeave, GuardId, HistoryEntry, NavigationContext, NavigationDecision, NavigationKind,
+    NavigationOutcome, Routable, Router,
 };
 pub use runtime::{
     Arena, ArenaError, InstanceNode, MessageQueue, NodeFlags, QueuedMessage, Runtime,

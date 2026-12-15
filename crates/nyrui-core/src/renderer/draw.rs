@@ -14,7 +14,7 @@
 use crate::id::NodeId;
 use crate::layout::{LayoutKind, ScrollAreaState};
 use crate::overlays::OverlayManager;
-use crate::runtime::{Arena, Runtime};
+use crate::runtime::{Arena, NodeFlags, Runtime};
 
 use ratatui::backend::{Backend, TestBackend};
 use ratatui::buffer::Buffer;
@@ -271,6 +271,11 @@ fn draw_subtree(
     let Some(node) = arena.get(node_id) else {
         return;
     };
+
+    if node.flags.contains(NodeFlags::SUSPENDED) {
+        result.nodes_culled += 1;
+        return;
+    }
 
     let draw_rect = node.rect.intersection(clip);
     if draw_rect.is_empty() {

@@ -42,7 +42,7 @@ fn hit_test_clipped(
     clip: Option<Rect>,
 ) -> Option<NodeId> {
     let node = arena.get(node_id)?;
-    if !node.flags.contains(NodeFlags::MOUNTED) {
+    if !node.flags.contains(NodeFlags::MOUNTED) || node.flags.contains(NodeFlags::SUSPENDED) {
         return None;
     }
 
@@ -112,7 +112,7 @@ pub fn ancestor_path(arena: &Arena, target: NodeId) -> Vec<NodeId> {
     let Some(start) = arena.get(target) else {
         return Vec::new();
     };
-    if !start.flags.contains(NodeFlags::MOUNTED) {
+    if !start.flags.contains(NodeFlags::MOUNTED) || start.flags.contains(NodeFlags::SUSPENDED) {
         return Vec::new();
     }
 
@@ -127,8 +127,8 @@ pub fn ancestor_path(arena: &Arena, target: NodeId) -> Vec<NodeId> {
         let Some(node) = arena.get(id) else {
             break;
         };
-        if !node.flags.contains(NodeFlags::MOUNTED) {
-            break;
+        if !node.flags.contains(NodeFlags::MOUNTED) || node.flags.contains(NodeFlags::SUSPENDED) {
+            return Vec::new();
         }
         path.push(id);
         curr = node.parent;
@@ -143,7 +143,7 @@ pub fn ancestor_path(arena: &Arena, target: NodeId) -> Vec<NodeId> {
 #[must_use]
 pub fn find_focused_node(arena: &Arena, root: NodeId) -> Option<NodeId> {
     let node = arena.get(root)?;
-    if !node.flags.contains(NodeFlags::MOUNTED) {
+    if !node.flags.contains(NodeFlags::MOUNTED) || node.flags.contains(NodeFlags::SUSPENDED) {
         return None;
     }
     if node.flags.contains(NodeFlags::FOCUSED) {
@@ -204,7 +204,7 @@ pub fn resolve_event_target(
 
 #[inline]
 fn is_mounted(arena: &Arena, id: NodeId) -> bool {
-    arena
-        .get(id)
-        .is_some_and(|node| node.flags.contains(NodeFlags::MOUNTED))
+    arena.get(id).is_some_and(|node| {
+        node.flags.contains(NodeFlags::MOUNTED) && !node.flags.contains(NodeFlags::SUSPENDED)
+    })
 }
