@@ -33,6 +33,33 @@
 //!   [`Keymap`](nyrui_core::events::Keymap) chord) with live fuzzy matching over registered
 //!   commands and [`Action`](nyrui_core::action::Action) metadata, right-aligned keybinding
 //!   hints, and `Enter` dispatch.
+//!
+//! ## Example
+//!
+//! ```rust
+//! use nyrui_core::layout::{Column, Constraint, Rect};
+//! use nyrui_core::renderer::{RatatuiRenderer, buffer_to_string};
+//! use nyrui_core::runtime::Runtime;
+//! use nyrui_widgets::{Checkbox, StatusBar, TextInput};
+//!
+//! let mut runtime = Runtime::new();
+//! let root = runtime.mount_root(
+//!     Column::new()
+//!         .child_with(Constraint::Length(1), TextInput::new().placeholder("Filter..."))
+//!         .child_with(Constraint::Length(1), Checkbox::new("Include archived"))
+//!         .child_with(Constraint::Length(1), StatusBar::new().left("Ready").hint("Ctrl+P", "Palette"))
+//!         .into_descriptor(),
+//! );
+//! runtime.flush();
+//! runtime.layout(root, Rect::new(0, 0, 50, 4));
+//!
+//! let buf = RatatuiRenderer::new()
+//!     .render_to_buffer(&mut runtime, root, 50, 4)
+//!     .expect("render widgets");
+//! let text = buffer_to_string(&buf);
+//! assert!(text.contains("Include archived"));
+//! assert!(text.contains("Ready"));
+//! ```
 
 pub mod binding;
 pub mod checkbox;

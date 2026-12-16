@@ -46,5 +46,8 @@ jobs:
       - name: Run doctests and verify documentation build
         env:
           RUSTDOCFLAGS: "-Dwarnings"
-        run: cargo doc --workspace --no-deps --all-features
+        run: |
+          cargo test --doc --workspace --all-features
+          cargo doc --workspace --no-deps --all-features
+          cargo check -p nyrui-core --benches
 
