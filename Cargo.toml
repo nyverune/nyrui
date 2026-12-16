@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/*",
     "examples/apps/*",
+    "examples/nysh",
 ]
 default-members = [
     "crates/*",
@@ -18,6 +19,7 @@ repository = "https://github.com/nyverune/nyrui"
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive", "string"] }
 crossterm = "0.28"
+nyrui = { path = "crates/nyrui", version = "0.1.0" }
 nyrui-cli = { path = "crates/nyrui-cli", version = "0.1.0" }
 nyrui-core = { path = "crates/nyrui-core", version = "0.1.0" }
 nyrui-macros = { path = "crates/nyrui-macros", version = "0.1.0" }
