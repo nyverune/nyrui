@@ -102,20 +102,23 @@ async fn main() -> ExitCode {
 
 ---
 
-## Try the Reference App (`nysh`)
+## Flagship Reference App: [`nyverune/nysh`](https://github.com/nyverune/nysh)
 
-[`examples/nysh`](examples/nysh/) is a complete end-to-end SSH identity manager exercising every Nyrui subsystem (`Router`, `DataTable`, `FormState` validation, focus-trapping `OverlayManager` modals, `CommandPalette` via `Ctrl+P`, runtime `Theme` switching, and headless CLI actions):
+[**Nysh**](https://github.com/nyverune/nysh) is the standalone end-to-end SSH identity manager built on `nyrui`, exercising every subsystem (`Router`, `DataTable`, `FormState` validation, focus-trapping `OverlayManager` modals, `CommandPalette` via `Ctrl+P`, runtime Nyverune/Light `Theme` switching, and headless CLI actions):
 
 ```bash
+git clone https://github.com/nyverune/nysh.git
+cd nysh/nysh
+
 # Headless CLI mode (never enters raw mode or allocates the TUI arena)
-cargo run -p nysh -- list --format table
-cargo run -p nysh -- list --provider github --format json
-cargo run -p nysh -- create --name "Deploy Bot" --provider github --host github.com-deploy --email bot@acme.example
-cargo run -p nysh -- activate personal-gitlab
-cargo run -p nysh -- --help
+cargo run -- list --format table
+cargo run -- list --host github --format json
+cargo run -- create --alias github-work --host-name github.com --email dev@company.com
+cargo run -- test github-work
+cargo run -- --help
 
 # Interactive TUI mode
-cargo run -p nysh
+cargo run
 ```
 
 ---
@@ -129,7 +132,7 @@ cargo run -p nysh
 | **`nyrui-macros`** | [`crates/nyrui-macros`](crates/nyrui-macros/) | Procedural macros: `ui!`, `#[component]`, `#[derive(Props)]`, `#[derive(Validate)]`, `#[action]` |
 | **`nyrui-widgets`** | [`crates/nyrui-widgets`](crates/nyrui-widgets/) | Primitive & composite TUI widgets (`TextInput`, `TextArea`, `DataTable`, `VirtualList`, `CommandPalette`, etc.) |
 | **`nyrui-cli`** | [`crates/nyrui-cli`](crates/nyrui-cli/) | `CliAction`, `CliOutput` (`table`/`plain`/`json`), dynamic `clap` tree builder, `Application` dual-mode router |
-| **`nysh`** | [`examples/nysh`](examples/nysh/) | End-to-end dual-interface SSH identity manager reference app + TUI/CLI E2E tests |
+| **`nysh`** | [`nyverune/nysh`](https://github.com/nyverune/nysh) | Standalone dual-interface SSH identity manager reference app built with `nyrui` |
 | **Milestone Apps** | [`examples/apps/`](examples/apps/) | Focused runnable apps (`m1`–`m6`) verifying each architectural layer in isolation |
 
 ---
