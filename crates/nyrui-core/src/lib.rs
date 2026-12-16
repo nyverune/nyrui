@@ -8,6 +8,7 @@ pub mod callback;
 pub mod component;
 pub mod events;
 pub mod focus;
+pub mod forms;
 pub mod id;
 pub mod layout;
 pub mod node;
@@ -36,6 +37,7 @@ pub use focus::{
     FocusContext, FocusDirection, FocusError, FocusManager, FocusOptions, FocusTransition,
     collect_focusables, is_in_subtree, is_node_focusable,
 };
+pub use forms::{FieldMeta, FieldState, FormState, ValidationTrigger, Validator};
 pub use id::{Key, NodeId, NodeKey};
 pub use layout::{
     Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex, Grid,
