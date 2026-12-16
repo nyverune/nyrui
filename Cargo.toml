@@ -13,8 +13,13 @@ default-members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
+authors = ["Nyverune <nyverune@proton.me>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nyverune/nyrui"
+readme = "README.md"
+keywords = ["tui", "cli", "ratatui", "terminal", "declarative"]
+categories = ["command-line-interface", "gui"]
+publish = false
 
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive", "string"] }
