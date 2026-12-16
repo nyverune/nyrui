@@ -31,6 +31,8 @@ syn = { version = "2.0", features = ["full", "extra-traits"] }
 tokio = { version = "1.43", features = ["sync", "rt"] }
 toml = "1.2"
 trybuild = "1.0"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
