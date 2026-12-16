@@ -16,3 +16,6 @@ nyrui-core.workspace = true
 ratatui.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

@@ -27,9 +27,16 @@
 //!   windowed vertical scrolling.
 //! - [`StatusBar`]: Bottom metadata and contextual [`Keymap`](nyrui_core::events::Keymap) hint bar
 //!   honoring scope precedence and text-editing suppression.
+//!
+//! ## Composite Overlay Widgets
+//! - [`CommandPalette`]: Focus-trapping modal overlay opened via `Ctrl+P` (or custom
+//!   [`Keymap`](nyrui_core::events::Keymap) chord) with live fuzzy matching over registered
+//!   commands and [`Action`](nyrui_core::action::Action) metadata, right-aligned keybinding
+//!   hints, and `Enter` dispatch.
 
 pub mod binding;
 pub mod checkbox;
+pub mod command_palette;
 pub mod data_table;
 pub mod editor;
 pub mod radio_group;
@@ -43,6 +50,11 @@ pub mod virtual_list;
 
 pub use binding::{FieldBinding, SelectOption};
 pub use checkbox::{Checkbox, CheckboxComponent, CheckboxMsg, CheckboxProps};
+pub use command_palette::{
+    CommandEntry, CommandPalette, CommandPaletteComponent, CommandPaletteMsg, CommandPaletteProps,
+    CommandRegistry, DEFAULT_PALETTE_SHORTCUT, FuzzyMatch, ScoredCommand, filter_commands,
+    fuzzy_match,
+};
 pub use data_table::{
     DataTable, DataTableComponent, DataTableMsg, DataTableProps, SortDirection, SortState,
     TableColumn,
