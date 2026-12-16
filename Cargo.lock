@@ -489,21 +489,21 @@ dependencies = [
 
 [[package]]
 name = "m1_reconciler_arena"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nyrui-core",
 ]
 
 [[package]]
 name = "m2_reactive_signals"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nyrui-core",
 ]
 
 [[package]]
 name = "m3_interactive_split_counter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "nyrui-core",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "m4_declarative_macro"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "nyrui-core",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "m5_dual_cli_tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "m6_modal_form_router"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "nyrui-core",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "nyrui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "nyrui-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "nyrui-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "crossterm",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "nyrui-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nyrui-cli",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "nyrui-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "nyrui-core",

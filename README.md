@@ -30,7 +30,7 @@
 - **Single-Threaded Generational Arena (`nyrui-core`)**: Retained component instances stored in a generational `NodeId` arena with keyed reconciliation, dirty-subtree bailout, and zero `Arc<Mutex<...>>` UI lock contention.
 - **Hybrid Fine-Grained Reactivity**: `Signal<T>` and lazy diamond-safe `Computed<T>` automatically track dependencies during `render()` and batch invalidations per frame.
 - **Dual-Interface Action Layer (`nyrui-cli`)**: Define domain operations once with `#[action(id = "...", cli = "...")]` and shared `Validate` rules. Run them interactively via `ctx.dispatch::<A>(...)` or headlessly via `clap` subcommands with `--format table|plain|json`, automatic pipe degradation, and deterministic exit codes.
-- **Rich Widget Library (`nyrui-widgets`)**: `TextInput`, `TextArea`, `Checkbox`, `RadioGroup`, `Select`, `VirtualList`, `DataTable`, `Tabs`, `TreeView`, `StatusBar`, and fuzzy-matching `CommandPalette` (`Ctrl+P`).
+- **Rich Widget Library (`nyrui-widgets`)**: `Panel`, `Divider`, `TextInput`, `TextArea`, `Checkbox`, `RadioGroup`, `Select`, `VirtualList`, `DataTable`, `Tabs`, `TreeView`, `StatusBar`, and fuzzy-matching `CommandPalette` (`Ctrl+P`).
 - **App Primitives Included**: 3-phase event dispatch (`Capture -> Target -> Bubble`), contextual `Keymap` with automatic text-editing suppression, `FocusManager`, focus-trapping `OverlayManager`, typed `Router<R>`, `FormState<T>`, reactive `Theme` tokens (TrueColor -> ANSI 256 -> ANSI 16 fallback + TOML loading), and `NativeWidget`/`CanvasDraw` escape hatches to raw `ratatui::Frame`.
 
 ---
@@ -41,7 +41,7 @@ Add the single public `nyrui` facade crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-nyrui = "0.1"
+nyrui = "0.2"
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -50,9 +50,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 | Configuration | Cargo Dependency | Included |
 | :--- | :--- | :--- |
-| **Full (Default)** | `nyrui = "0.1"` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `nyrui-cli`, `ratatui`, `crossterm`, `clap` |
-| **TUI Only** | `nyrui = { version = "0.1", default-features = false, features = ["tui"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `ratatui`, `crossterm` |
-| **CLI Only** | `nyrui = { version = "0.1", default-features = false, features = ["cli"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-cli`, `clap` |
+| **Full (Default)** | `nyrui = "0.2"` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `nyrui-cli`, `ratatui`, `crossterm`, `clap` |
+| **TUI Only** | `nyrui = { version = "0.2", default-features = false, features = ["tui"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `ratatui`, `crossterm` |
+| **CLI Only** | `nyrui = { version = "0.2", default-features = false, features = ["cli"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-cli`, `clap` |
 
 ### Minimal Dual-Interface Example
 
