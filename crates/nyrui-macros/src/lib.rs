@@ -6,6 +6,7 @@
 
 mod action;
 mod component;
+mod crate_path;
 mod props;
 mod ui;
 

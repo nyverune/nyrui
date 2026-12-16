@@ -439,6 +439,8 @@ fn expand_props_impl(
         format!("Creates a new [`{builder_ident}`] for constructing `{struct_ident}`.");
     let build_fn_doc = format!("Consumes the builder and constructs a validated `{struct_ident}`.");
 
+    let core = crate::crate_path::nyrui_core();
+
     let (component_builder_extras, component_builder_from_impl) = if let Some(comp_ident) =
         component_ident
     {
@@ -450,7 +452,7 @@ fn expand_props_impl(
 
         let mut from_generics = generics.clone();
         from_generics.make_where_clause().predicates.push(parse_quote!(
-                #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>
+                #comp_ident #ty_generics: #core::component::Component<Props = #struct_ident #ty_generics>
             ));
         let (from_impl_generics, _, from_where_clause) = from_generics.split_for_impl();
 
@@ -459,30 +461,30 @@ fn expand_props_impl(
                 #[doc = #into_node_doc]
                 #[inline]
                 #[must_use]
-                #vis fn into_node(self) -> ::nyrui_core::node::UiNode
+                #vis fn into_node(self) -> #core::node::UiNode
                 where
-                    #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+                    #comp_ident #ty_generics: #core::component::Component<Props = #struct_ident #ty_generics>,
                 {
-                    ::nyrui_core::node::UiNode::component_of::<#comp_ident #ty_generics>(self.build())
+                    #core::node::UiNode::component_of::<#comp_ident #ty_generics>(self.build())
                 }
 
                 #[doc = #into_desc_doc]
                 #[inline]
                 #[must_use]
-                #vis fn into_descriptor(self) -> ::nyrui_core::node::ComponentDescriptor
+                #vis fn into_descriptor(self) -> #core::node::ComponentDescriptor
                 where
-                    #comp_ident #ty_generics: ::nyrui_core::component::Component<Props = #struct_ident #ty_generics>,
+                    #comp_ident #ty_generics: #core::component::Component<Props = #struct_ident #ty_generics>,
                 {
-                    ::nyrui_core::node::ComponentDescriptor::of::<#comp_ident #ty_generics>(
+                    #core::node::ComponentDescriptor::of::<#comp_ident #ty_generics>(
                         self.build(),
-                        ::nyrui_core::id::NodeKey::positional(0, 0),
+                        #core::id::NodeKey::positional(0, 0),
                     )
                 }
             },
             quote! {
                 #[automatically_derived]
                 impl #from_impl_generics ::core::convert::From<#builder_ident #builder_ready_ty_args>
-                    for ::nyrui_core::node::UiNode
+                    for #core::node::UiNode
                     #from_where_clause
                 {
                     #[inline]
@@ -608,7 +610,7 @@ fn expand_props_impl(
         #component_builder_from_impl
 
         #[automatically_derived]
-        impl #props_impl_generics ::nyrui_core::props::Props
+        impl #props_impl_generics #core::props::Props
             for #struct_ident #props_ty_generics
             #props_where_clause
         {

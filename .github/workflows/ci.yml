@@ -32,6 +32,14 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Verify nyrui facade feature combinations
+        run: |
+          cargo check -p nyrui --all-targets --all-features
+          cargo check -p nyrui --all-targets --no-default-features --features cli
+          cargo check -p nyrui --all-targets --no-default-features --features tui
+          cargo test -p nyrui --no-default-features --features cli
+          cargo test -p nyrui --no-default-features --features tui
+
       - name: Run unit and integration tests
         run: cargo test --workspace --all-targets --all-features
 

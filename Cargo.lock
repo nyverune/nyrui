@@ -432,6 +432,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyrui"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "nyrui-cli",
+ "nyrui-core",
+ "nyrui-macros",
+ "nyrui-widgets",
+ "ratatui",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "nyrui-cli"
 version = "0.1.0"
 dependencies = [
@@ -468,6 +483,7 @@ dependencies = [
  "serde",
  "syn 2.0.119",
  "tokio",
+ "toml",
  "trybuild",
 ]
 

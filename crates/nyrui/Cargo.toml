@@ -1,0 +1,29 @@
+[package]
+name = "nyrui"
+description = "Declarative TUI and dual-interface (TUI + CLI) application framework for Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["tui", "cli"]
+tui = ["dep:nyrui-widgets", "dep:ratatui", "dep:crossterm"]
+cli = ["dep:nyrui-cli", "dep:clap"]
+
+[dependencies]
+clap = { workspace = true, optional = true }
+crossterm = { workspace = true, optional = true }
+nyrui-cli = { workspace = true, optional = true }
+nyrui-core.workspace = true
+nyrui-macros.workspace = true
+nyrui-widgets = { workspace = true, optional = true }
+ratatui = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
