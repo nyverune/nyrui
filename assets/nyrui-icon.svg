@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="nyrui-icon-grad" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#FF5CB8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Terminal Frame Corner Brackets -->
+  <path d="M 48 112 V 64 H 96" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 416 64 H 464 V 112" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 48 400 V 448 H 96" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 416 448 H 464 V 400" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Runic Diamond Emblem -->
+  <path d="M 256 80 L 416 256 L 256 432 L 96 256 Z"
+        stroke="url(#nyrui-icon-grad)"
+        stroke-width="24"
+        stroke-linejoin="round"/>
+
+  <!-- Center Rune -->
+  <path d="M 192 176 L 192 336"
+        stroke="url(#nyrui-icon-grad)"
+        stroke-width="28"
+        stroke-linecap="round"/>
+  <path d="M 320 176 L 320 336"
+        stroke="url(#nyrui-icon-grad)"
+        stroke-width="28"
+        stroke-linecap="round"/>
+  <path d="M 192 184 L 320 328"
+        stroke="url(#nyrui-icon-grad)"
+        stroke-width="28"
+        stroke-linecap="round"/>
+
+  <!-- Central Diamond Core -->
+  <polygon points="256,232 280,256 256,280 232,256" fill="#F6F0FC"/>
+</svg>

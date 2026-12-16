@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 176 28" width="176" height="28" fill="none">
+  <defs>
+    <clipPath id="license-clip">
+      <rect width="176" height="28" rx="6"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#license-clip)">
+    <rect x="0" y="0" width="60" height="28" fill="#181224"/>
+    <rect x="60" y="0" width="116" height="28" fill="#21182B"/>
+    <line x1="60" y1="0" x2="60" y2="28" stroke="#2E2242" stroke-width="1"/>
+    <text x="10" y="18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" fill="#8B8297">
+      License
+    </text>
+    <text x="70" y="18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#72B7FF">
+      MIT / Apache-2.0
+    </text>
+  </g>
+  <rect x="0.5" y="0.5" width="175" height="27" rx="5.5" stroke="#4C3268" stroke-opacity="0.6"/>
+</svg>

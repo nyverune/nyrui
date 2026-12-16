@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 180" width="660" height="180" fill="none">
+  <defs>
+    <linearGradient id="nyrui-logo-grad" x1="20" y1="20" x2="170" y2="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#FF5CB8"/>
+    </linearGradient>
+    <linearGradient id="nyrui-wm-grad" x1="210" y1="40" x2="610" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F0FC"/>
+      <stop offset="60%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D9C4FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle Dark Pill Surface so Logo Reads on Both Light and Dark Themes -->
+  <rect x="4" y="4" width="652" height="172" rx="18" fill="#100D16" stroke="#2E2242" stroke-width="2"/>
+  <rect x="8" y="8" width="644" height="164" rx="14" stroke="#4C3268" stroke-width="1" stroke-opacity="0.45"/>
+
+  <!-- Left Icon Emblem: Canonical Nyverune Runic Diamond + Terminal Frame Corners -->
+  <g transform="translate(26, 14) scale(0.30)">
+    <!-- Terminal Corner Brackets -->
+    <path d="M 48 112 V 64 H 96" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 416 64 H 464 V 112" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 48 400 V 448 H 96" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 416 448 H 464 V 400" stroke="#4C3268" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Runic Diamond Emblem -->
+    <path d="M 256 80 L 416 256 L 256 432 L 96 256 Z"
+          stroke="url(#nyrui-logo-grad)"
+          stroke-width="24"
+          stroke-linejoin="round"/>
+
+    <!-- Center Rune -->
+    <path d="M 192 176 L 192 336"
+          stroke="url(#nyrui-logo-grad)"
+          stroke-width="28"
+          stroke-linecap="round"/>
+    <path d="M 320 176 L 320 336"
+          stroke="url(#nyrui-logo-grad)"
+          stroke-width="28"
+          stroke-linecap="round"/>
+    <path d="M 192 184 L 320 328"
+          stroke="url(#nyrui-logo-grad)"
+          stroke-width="28"
+          stroke-linecap="round"/>
+
+    <!-- Central Diamond Core -->
+    <polygon points="256,232 280,256 256,280 232,256" fill="#F6F0FC"/>
+  </g>
+
+  <!-- Geometric Wordmark: NYRUI -->
+  <g transform="translate(212, 30)" fill="url(#nyrui-wm-grad)">
+    <!-- N -->
+    <path d="M 0 24 H 18 L 48 78 V 24 H 64 V 96 H 46 L 16 42 V 96 H 0 Z"/>
+    <!-- Y -->
+    <path d="M 84 24 H 102 L 116 54 L 130 24 H 148 L 125 68 V 96 H 107 V 68 Z"/>
+    <!-- R -->
+    <path d="M 168 24 H 210 C 226 24 234 32 234 46 C 234 57 227 64 214 67 L 236 96 H 214 L 194 70 H 186 V 96 H 168 Z M 186 40 V 54 H 208 C 213 54 217 52 217 47 C 217 42 213 40 208 40 Z"/>
+    <!-- U -->
+    <path d="M 256 24 H 274 V 74 C 274 80 278 82 288 82 C 298 82 302 80 302 74 V 24 H 320 V 74 C 320 90 310 98 288 98 C 266 98 256 90 256 74 Z"/>
+    <!-- I -->
+    <path d="M 342 24 H 360 V 96 H 342 Z"/>
+    <!-- Signature Dream Pink Accent Rune -->
+    <polygon points="390,52 400,62 390,72 380,62" fill="#FF5CB8"/>
+  </g>
+</svg>
