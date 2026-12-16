@@ -641,15 +641,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nysh"
-version = "0.1.0"
-dependencies = [
- "nyrui",
- "serde",
- "tokio",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
