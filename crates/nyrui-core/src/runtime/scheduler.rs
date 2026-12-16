@@ -221,11 +221,15 @@ impl Scheduler {
                 continue;
             }
 
-            // 2. Skip nodes that are no longer dirty
-            let is_dirty = arena
-                .get(id)
-                .is_some_and(|node| node.flags.contains(NodeFlags::DIRTY));
-            if !is_dirty {
+            // 2. Skip nodes that are no longer dirty or belong to a suspended `keep_alive` route
+            //    (preserving their DIRTY flag so they catch up immediately upon resuming).
+            let (is_dirty, is_suspended) = arena.get(id).map_or((false, false), |node| {
+                (
+                    node.flags.contains(NodeFlags::DIRTY),
+                    node.flags.contains(NodeFlags::SUSPENDED),
+                )
+            });
+            if !is_dirty || is_suspended {
                 continue;
             }
 

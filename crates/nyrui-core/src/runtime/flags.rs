@@ -13,6 +13,8 @@ use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 /// - [`NodeFlags::FOCUS_GROUP`]: Node acts as a logical focus group boundary/fallback target.
 /// - [`NodeFlags::TEXT_INPUT`]: Node is actively editing text, suppressing unmodified printable
 ///   single-character keybindings in ancestor `View`/`Global` scopes (**RFC-0001 §8.3**).
+/// - [`NodeFlags::SUSPENDED`]: Node belongs to an inactive `keep_alive` route subtree whose
+///   rendering, focus eligibility, and event dispatch are suspended (**RFC-0001 §11.4**).
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Default)]
 pub struct NodeFlags(u8);
 
@@ -43,14 +45,20 @@ impl NodeFlags {
     /// scopes (**RFC-0001 §8.3**).
     pub const TEXT_INPUT: Self = Self(1 << 6);
 
+    /// Flag indicating that this node belongs to an inactive `keep_alive` route subtree that
+    /// remains mounted in the arena with rendering, focus, and event dispatch suspended
+    /// (**RFC-0001 §11.4**).
+    pub const SUSPENDED: Self = Self(1 << 7);
+
     /// Returns `true` if this node's flags allow receiving focus
-    /// (`MOUNTED` and `FOCUSABLE`, and not `DISABLED`).
+    /// (`MOUNTED` and `FOCUSABLE`, and neither `DISABLED` nor `SUSPENDED`).
     #[inline]
     #[must_use]
     pub const fn is_focus_eligible(self) -> bool {
         self.contains(Self::MOUNTED)
             && self.contains(Self::FOCUSABLE)
             && !self.contains(Self::DISABLED)
+            && !self.contains(Self::SUSPENDED)
     }
 
     /// Returns an empty set of flags.

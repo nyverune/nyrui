@@ -593,7 +593,10 @@ pub fn is_node_focusable(arena: &Arena, id: NodeId) -> bool {
         let Some(anc) = arena.get(anc_id) else {
             return false;
         };
-        if !anc.flags.contains(NodeFlags::MOUNTED) || anc.flags.contains(NodeFlags::DISABLED) {
+        if !anc.flags.contains(NodeFlags::MOUNTED)
+            || anc.flags.contains(NodeFlags::DISABLED)
+            || anc.flags.contains(NodeFlags::SUSPENDED)
+        {
             return false;
         }
         curr = anc.parent;
@@ -655,7 +658,10 @@ fn collect_preorder(
     let Some(node) = arena.get(id) else {
         return;
     };
-    if !node.flags.contains(NodeFlags::MOUNTED) || node.flags.contains(NodeFlags::DISABLED) {
+    if !node.flags.contains(NodeFlags::MOUNTED)
+        || node.flags.contains(NodeFlags::DISABLED)
+        || node.flags.contains(NodeFlags::SUSPENDED)
+    {
         return;
     }
 
@@ -687,8 +693,11 @@ fn validate_focus_target(
     if node.flags.contains(NodeFlags::DISABLED) {
         return Err(FocusError::Disabled(target));
     }
+    if node.flags.contains(NodeFlags::SUSPENDED) {
+        return Err(FocusError::Suspended(target));
+    }
 
-    // Check ancestor chain for disabled or unmounted ancestors.
+    // Check ancestor chain for disabled, suspended, or unmounted ancestors.
     let mut curr = node.parent;
     while let Some(anc_id) = curr {
         let Some(anc) = arena.get(anc_id) else {
@@ -699,6 +708,9 @@ fn validate_focus_target(
         }
         if anc.flags.contains(NodeFlags::DISABLED) {
             return Err(FocusError::Disabled(target));
+        }
+        if anc.flags.contains(NodeFlags::SUSPENDED) {
+            return Err(FocusError::Suspended(target));
         }
         curr = anc.parent;
     }

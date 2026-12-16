@@ -8,6 +8,7 @@ pub mod callback;
 pub mod component;
 pub mod events;
 pub mod focus;
+pub mod forms;
 pub mod id;
 pub mod layout;
 pub mod node;
@@ -15,6 +16,7 @@ pub mod overlays;
 pub mod props;
 pub mod reactivity;
 pub mod renderer;
+pub mod router;
 pub mod runtime;
 pub mod theme;
 
@@ -35,6 +37,7 @@ pub use focus::{
     FocusContext, FocusDirection, FocusError, FocusManager, FocusOptions, FocusTransition,
     collect_focusables, is_in_subtree, is_node_focusable,
 };
+pub use forms::{FieldMeta, FieldState, FormState, ValidationTrigger, Validator};
 pub use id::{Key, NodeId, NodeKey};
 pub use layout::{
     Alignment, AxisLayout, Column, Constraint, Container, ContainerLayout, Direction, Flex, Grid,
@@ -58,6 +61,10 @@ pub use renderer::{
     NativeWidgetComponent, NativeWidgetProps, NativeWidgetRefComponent, RatatuiRenderer,
     TerminalGuard, TerminalGuardConfig, buffer_to_string, install_panic_hook,
     is_panic_hook_installed,
+};
+pub use router::{
+    BeforeLeave, GuardId, HistoryEntry, NavigationContext, NavigationDecision, NavigationKind,
+    NavigationOutcome, Routable, Router,
 };
 pub use runtime::{
     Arena, ArenaError, InstanceNode, MessageQueue, NodeFlags, QueuedMessage, Runtime,
