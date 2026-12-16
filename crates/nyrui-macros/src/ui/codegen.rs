@@ -37,31 +37,33 @@ impl ScopeAllocator {
     }
 }
 
-/// Lowers a parsed [`UiRoot`] into a `TokenStream` evaluating to a `::nyrui_core::node::UiNode`.
+/// Lowers a parsed [`UiRoot`] into a `TokenStream` evaluating to a `UiNode`.
 pub fn lower_root(root: &UiRoot) -> Result<TokenStream> {
+    let core = crate::crate_path::nyrui_core();
     let mut scope_alloc = ScopeAllocator::new();
-    lower_element_list(&root.nodes, 0, &mut scope_alloc)
+    lower_element_list(&root.nodes, 0, &mut scope_alloc, &core)
 }
 
 fn lower_element_list(
     nodes: &[UiElement],
     current_scope: u16,
     scope_alloc: &mut ScopeAllocator,
+    core: &TokenStream,
 ) -> Result<TokenStream> {
     match nodes {
-        [] => Ok(quote!(::nyrui_core::node::UiNode::empty())),
-        [single] => lower_element(single, current_scope, scope_alloc),
+        [] => Ok(quote!(#core::node::UiNode::empty())),
+        [single] => lower_element(single, current_scope, scope_alloc, core),
         many => {
             let mut items = Vec::with_capacity(many.len());
             for (idx, elem) in many.iter().enumerate() {
                 let idx_u32 = idx as u32;
-                let expr = lower_element(elem, current_scope, scope_alloc)?;
+                let expr = lower_element(elem, current_scope, scope_alloc, core)?;
                 items.push(quote! {
-                    ::nyrui_core::node::UiNode::with_positional_index(#expr, #idx_u32)
+                    #core::node::UiNode::with_positional_index(#expr, #idx_u32)
                 });
             }
             Ok(quote! {
-                ::nyrui_core::node::UiNode::fragment([#(#items),*])
+                #core::node::UiNode::fragment([#(#items),*])
             })
         }
     }
@@ -71,16 +73,21 @@ fn lower_element(
     element: &UiElement,
     current_scope: u16,
     scope_alloc: &mut ScopeAllocator,
+    core: &TokenStream,
 ) -> Result<TokenStream> {
     match element {
-        UiElement::Component(comp) => lower_component(comp, current_scope),
-        UiElement::If(if_node) => lower_if(if_node, scope_alloc),
-        UiElement::Match(match_node) => lower_match(match_node, scope_alloc),
-        UiElement::For(for_node) => lower_for(for_node, scope_alloc),
+        UiElement::Component(comp) => lower_component(comp, current_scope, core),
+        UiElement::If(if_node) => lower_if(if_node, scope_alloc, core),
+        UiElement::Match(match_node) => lower_match(match_node, scope_alloc, core),
+        UiElement::For(for_node) => lower_for(for_node, scope_alloc, core),
     }
 }
 
-fn lower_component(comp: &ComponentNode, current_scope: u16) -> Result<TokenStream> {
+fn lower_component(
+    comp: &ComponentNode,
+    current_scope: u16,
+    core: &TokenStream,
+) -> Result<TokenStream> {
     let path = &comp.path;
     let path_span = path.span();
     let positional = &comp.positional_args;
@@ -105,7 +112,7 @@ fn lower_component(comp: &ComponentNode, current_scope: u16) -> Result<TokenStre
     let children_call = comp
         .children
         .as_ref()
-        .map(lower_children_block)
+        .map(|block| lower_children_block(block, core))
         .transpose()?;
 
     // Finalize into `UiNode` anchored to the component path so missing required props on
@@ -134,8 +141,9 @@ fn lower_component(comp: &ComponentNode, current_scope: u16) -> Result<TokenStre
     })
 }
 
-fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
+fn lower_children_block(block: &ChildrenBlock, core: &TokenStream) -> Result<TokenStream> {
     let brace_span = block.brace_token.span.open();
+    let brace_core = crate::crate_path::nyrui_core_spanned(brace_span);
 
     // Emit `.children(...)` when default children are present or when the block is completely
     // empty (`Component {}`), but omit it when the block contains only named/scoped slots
@@ -143,7 +151,7 @@ fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
     let default_children_call = if block.children.is_empty() {
         if block.slots.is_empty() {
             Some(quote_spanned! { brace_span =>
-                .children(::nyrui_core::node::Children::new())
+                .children(#brace_core::node::Children::new())
             })
         } else {
             None
@@ -152,11 +160,11 @@ fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
         let len = block.children.len();
         let init_children = if len > 4 {
             quote_spanned! { brace_span =>
-                ::nyrui_core::node::Children::with_capacity(#len)
+                #brace_core::node::Children::with_capacity(#len)
             }
         } else {
             quote_spanned! { brace_span =>
-                ::nyrui_core::node::Children::new()
+                #brace_core::node::Children::new()
             }
         };
 
@@ -164,10 +172,10 @@ fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
         let mut push_stmts = Vec::with_capacity(len);
         for (idx, child) in block.children.iter().enumerate() {
             let idx_u32 = idx as u32;
-            let child_expr = lower_element(child, 0, &mut child_scope_alloc)?;
+            let child_expr = lower_element(child, 0, &mut child_scope_alloc, core)?;
             push_stmts.push(quote! {
                 __nyrui_children.push(
-                    ::nyrui_core::node::UiNode::with_positional_index(#child_expr, #idx_u32)
+                    #core::node::UiNode::with_positional_index(#child_expr, #idx_u32)
                 );
             });
         }
@@ -183,7 +191,7 @@ fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
 
     let mut slot_calls = Vec::with_capacity(block.slots.len());
     for slot in &block.slots {
-        slot_calls.push(lower_slot(slot)?);
+        slot_calls.push(lower_slot(slot, core)?);
     }
 
     Ok(quote! {
@@ -192,7 +200,7 @@ fn lower_children_block(block: &ChildrenBlock) -> Result<TokenStream> {
     })
 }
 
-fn lower_slot(slot: &SlotNode) -> Result<TokenStream> {
+fn lower_slot(slot: &SlotNode, core: &TokenStream) -> Result<TokenStream> {
     let name_span = slot.name.span();
     let method_ident = Ident::new(
         &format!("slot_{}", slot.name.to_string().trim_start_matches("r#")),
@@ -200,7 +208,7 @@ fn lower_slot(slot: &SlotNode) -> Result<TokenStream> {
     );
 
     let mut slot_scope_alloc = ScopeAllocator::new();
-    let body_expr = lower_element_list(&slot.body, 0, &mut slot_scope_alloc)?;
+    let body_expr = lower_element_list(&slot.body, 0, &mut slot_scope_alloc, core)?;
 
     match &slot.scoped {
         None => Ok(quote_spanned! { name_span =>
@@ -208,8 +216,9 @@ fn lower_slot(slot: &SlotNode) -> Result<TokenStream> {
         }),
         Some(scoped) => {
             let params = &scoped.params;
+            let pipe_core = crate::crate_path::nyrui_core_spanned(scoped.pipe_span);
             let closure = quote_spanned! { scoped.pipe_span =>
-                ::nyrui_core::node::SlotFn::new(move |#(#params),*| {
+                #pipe_core::node::SlotFn::new(move |#(#params),*| {
                     #body_expr
                 })
             };
@@ -220,15 +229,19 @@ fn lower_slot(slot: &SlotNode) -> Result<TokenStream> {
     }
 }
 
-fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStream> {
+fn lower_if(
+    node: &IfNode,
+    scope_alloc: &mut ScopeAllocator,
+    core: &TokenStream,
+) -> Result<TokenStream> {
     let if_token = &node.if_token;
     let cond = &node.cond;
     let then_scope = scope_alloc.alloc()?;
-    let then_expr = lower_element_list(&node.then_branch, then_scope, scope_alloc)?;
+    let then_expr = lower_element_list(&node.then_branch, then_scope, scope_alloc, core)?;
 
     match &node.else_branch {
         Some((else_token, ElseBranch::ElseIf(else_if))) => {
-            let else_expr = lower_if(else_if, scope_alloc)?;
+            let else_expr = lower_if(else_if, scope_alloc, core)?;
             Ok(quote! {
                 #if_token #cond {
                     #then_expr
@@ -237,12 +250,12 @@ fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStre
         }
         Some((else_token, ElseBranch::Block(else_nodes))) => {
             let else_scope = scope_alloc.alloc()?;
-            let else_expr = lower_element_list(else_nodes, else_scope, scope_alloc)?;
+            let else_expr = lower_element_list(else_nodes, else_scope, scope_alloc, core)?;
             if node.then_branch.is_empty() && else_nodes.is_empty() {
                 Ok(quote! {
                     {
                         #if_token #cond {} #else_token {}
-                        ::nyrui_core::node::UiNode::empty()
+                        #core::node::UiNode::empty()
                     }
                 })
             } else {
@@ -260,7 +273,7 @@ fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStre
                 Ok(quote! {
                     {
                         #if_token #cond {}
-                        ::nyrui_core::node::UiNode::empty()
+                        #core::node::UiNode::empty()
                     }
                 })
             } else {
@@ -268,7 +281,7 @@ fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStre
                     #if_token #cond {
                         #then_expr
                     } else {
-                        ::nyrui_core::node::UiNode::empty()
+                        #core::node::UiNode::empty()
                     }
                 })
             }
@@ -276,7 +289,11 @@ fn lower_if(node: &IfNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStre
     }
 }
 
-fn lower_match(node: &MatchNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStream> {
+fn lower_match(
+    node: &MatchNode,
+    scope_alloc: &mut ScopeAllocator,
+    core: &TokenStream,
+) -> Result<TokenStream> {
     let match_token = &node.match_token;
     let expr = &node.expr;
 
@@ -284,8 +301,8 @@ fn lower_match(node: &MatchNode, scope_alloc: &mut ScopeAllocator) -> Result<Tok
     for arm in &node.arms {
         let arm_scope = scope_alloc.alloc()?;
         let body_expr = match &arm.body {
-            MatchArmBody::Block(nodes) => lower_element_list(nodes, arm_scope, scope_alloc)?,
-            MatchArmBody::Single(elem) => lower_element(elem, arm_scope, scope_alloc)?,
+            MatchArmBody::Block(nodes) => lower_element_list(nodes, arm_scope, scope_alloc, core)?,
+            MatchArmBody::Single(elem) => lower_element(elem, arm_scope, scope_alloc, core)?,
         };
         let attrs = &arm.attrs;
         let pat = &arm.pat;
@@ -310,7 +327,11 @@ fn lower_match(node: &MatchNode, scope_alloc: &mut ScopeAllocator) -> Result<Tok
     })
 }
 
-fn lower_for(node: &ForNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenStream> {
+fn lower_for(
+    node: &ForNode,
+    scope_alloc: &mut ScopeAllocator,
+    core: &TokenStream,
+) -> Result<TokenStream> {
     let for_token = &node.for_token;
     let pat = &node.pat;
     let in_token = &node.in_token;
@@ -320,7 +341,7 @@ fn lower_for(node: &ForNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenSt
         return Ok(quote! {
             {
                 #for_token #pat #in_token #iter {}
-                ::nyrui_core::node::UiNode::empty()
+                #core::node::UiNode::empty()
             }
         });
     }
@@ -328,7 +349,7 @@ fn lower_for(node: &ForNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenSt
     let loop_scope = scope_alloc.alloc()?;
     let mut push_stmts = Vec::with_capacity(node.body.len());
     for elem in &node.body {
-        let elem_expr = lower_element(elem, loop_scope, scope_alloc)?;
+        let elem_expr = lower_element(elem, loop_scope, scope_alloc, core)?;
         push_stmts.push(quote! {
             __nyrui_push_loop_node(&mut __nyrui_loop_nodes, #elem_expr, &mut __nyrui_loop_idx);
         });
@@ -337,17 +358,17 @@ fn lower_for(node: &ForNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenSt
     Ok(quote! {
         {
             fn __nyrui_push_loop_node(
-                out: &mut ::std::vec::Vec<::nyrui_core::node::UiNode>,
-                node: ::nyrui_core::node::UiNode,
+                out: &mut ::std::vec::Vec<#core::node::UiNode>,
+                node: #core::node::UiNode,
                 next_idx: &mut u32,
             ) {
                 match node {
-                    ::nyrui_core::node::UiNode::Fragment(children) => {
+                    #core::node::UiNode::Fragment(children) => {
                         for child in children {
                             __nyrui_push_loop_node(out, child, next_idx);
                         }
                     }
-                    ::nyrui_core::node::UiNode::Empty => {
+                    #core::node::UiNode::Empty => {
                         *next_idx = next_idx.saturating_add(1);
                     }
                     other => {
@@ -363,7 +384,7 @@ fn lower_for(node: &ForNode, scope_alloc: &mut ScopeAllocator) -> Result<TokenSt
             #for_token #pat #in_token #iter {
                 #(#push_stmts)*
             }
-            ::nyrui_core::node::UiNode::Fragment(__nyrui_loop_nodes)
+            #core::node::UiNode::Fragment(__nyrui_loop_nodes)
         }
     })
 }

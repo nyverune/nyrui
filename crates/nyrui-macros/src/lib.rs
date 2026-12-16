@@ -1,11 +1,56 @@
-//! Procedural macros for the Nyrui declarative TUI and CLI framework
-//! (**RFC-0001 §5** & **RFC-0002 §4.5**).
+//! # Nyrui Macros
 //!
-//! This crate emits code targeting `::nyrui_core`, `::nyrui_cli`, and `::clap` paths without
-//! depending on those crates at runtime (**RFC-0001 §12**).
+//! Procedural macros for the Nyrui declarative TUI and dual-interface CLI framework
+//! (**RFC-0001 §5** & **RFC-0002 §4.5**):
+//!
+//! - [`ui!`]: Span-preserving declarative UI tree macro with native `if`/`match`/`for`
+//!   control flow, branch scopes, and named/scoped slots.
+//! - [`macro@component`]: Stateless functional component generator with typestate props builders.
+//! - [`derive@Props`]: Compile-time required/default/optional typestate builder and `Props` impl.
+//! - [`macro@action`] & [`derive@Validate`]: Unified TUI + CLI `Action`, `CliAction`, and
+//!   `Validate` declaration from an `async fn`.
+//!
+//! Emitted paths resolve automatically to `::nyrui_core` / `::nyrui_cli` / `::clap` for direct
+//! crate consumers or to `::nyrui::*` when depending solely on the `nyrui` facade crate
+//! (**RFC-0001 §12** & **RFC-0002 §7**).
+//!
+//! ## Example
+//!
+//! ```rust
+//! use nyrui_core::layout::{Column, Row, Spacer};
+//! use nyrui_core::node::{TextNode, UiNode};
+//! use nyrui_core::props::SharedStr;
+//! use nyrui_core::runtime::Runtime;
+//! use nyrui_macros::{component, ui};
+//!
+//! #[component]
+//! fn Header(title: SharedStr, #[prop(default = false)] active: bool) -> UiNode {
+//!     ui! {
+//!         Column {
+//!             Row {
+//!                 TextNode(title)
+//!                 Spacer
+//!                 if active {
+//!                     TextNode("[ACTIVE]")
+//!                 }
+//!             }
+//!         }
+//!     }
+//! }
+//!
+//! let mut runtime = Runtime::new();
+//! let root = runtime.mount_root(
+//!     Header::builder()
+//!         .title("Nyrui")
+//!         .active(true)
+//!         .into_descriptor(),
+//! );
+//! assert!(runtime.arena.contains(root));
+//! ```
 
 mod action;
 mod component;
+mod crate_path;
 mod props;
 mod ui;
 

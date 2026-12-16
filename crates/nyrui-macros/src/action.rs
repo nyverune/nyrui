@@ -19,14 +19,15 @@ use syn::{
 pub fn expand_derive_validate(input: DeriveInput) -> Result<TokenStream> {
     let ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let core = crate::crate_path::nyrui_core();
 
     Ok(quote! {
         #[automatically_derived]
-        impl #impl_generics ::nyrui_core::action::Validate for #ident #ty_generics #where_clause {
+        impl #impl_generics #core::action::Validate for #ident #ty_generics #where_clause {
             #[inline]
             fn validate(
                 &self,
-            ) -> ::core::result::Result<(), ::nyrui_core::action::ValidationErrors> {
+            ) -> ::core::result::Result<(), #core::action::ValidationErrors> {
                 ::core::result::Result::Ok(())
             }
         }
@@ -516,9 +517,13 @@ pub fn expand_action(attr_args: TokenStream, item: ItemFn) -> Result<TokenStream
         quote!()
     };
 
+    let core = crate::crate_path::nyrui_core();
+    let cli_crate = crate::crate_path::nyrui_cli();
+    let clap_crate = crate::crate_path::clap();
+
     let input_struct_def = if input_fields.is_empty() {
         let clap_derive = if is_cli {
-            quote!(, ::clap::Args)
+            quote!(, #clap_crate::Args)
         } else {
             quote!()
         };
@@ -540,7 +545,7 @@ pub fn expand_action(attr_args: TokenStream, item: ItemFn) -> Result<TokenStream
         }
     } else {
         let clap_derive = if is_cli {
-            quote!(, ::clap::Args)
+            quote!(, #clap_crate::Args)
         } else {
             quote!()
         };
@@ -575,11 +580,11 @@ pub fn expand_action(attr_args: TokenStream, item: ItemFn) -> Result<TokenStream
     let validate_impl = quote! {
         #(#cfg_attrs)*
         #[automatically_derived]
-        impl ::nyrui_core::action::Validate for #input_ident {
+        impl #core::action::Validate for #input_ident {
             #[inline]
             fn validate(
                 &self,
-            ) -> ::core::result::Result<(), ::nyrui_core::action::ValidationErrors> {
+            ) -> ::core::result::Result<(), #core::action::ValidationErrors> {
                 #validate_body
             }
         }
@@ -628,17 +633,17 @@ pub fn expand_action(attr_args: TokenStream, item: ItemFn) -> Result<TokenStream
     let action_impl = quote! {
         #(#cfg_attrs)*
         #[automatically_derived]
-        impl ::nyrui_core::action::Action for #action_ident {
+        impl #core::action::Action for #action_ident {
             const ID: &'static str = #id_lit;
             type Input = #input_ident;
             type Output = #output_ty;
 
             fn execute<'a>(
-                __nyrui_action_ctx: &'a ::nyrui_core::action::AppContext,
+                __nyrui_action_ctx: &'a #core::action::AppContext,
                 __nyrui_action_input: Self::Input,
-            ) -> ::nyrui_core::action::BoxFuture<
+            ) -> #core::action::BoxFuture<
                 'a,
-                ::core::result::Result<Self::Output, ::nyrui_core::action::AppError>,
+                ::core::result::Result<Self::Output, #core::action::AppError>,
             > {
                 #(#lint_attrs)*
                 #[allow(clippy::too_many_arguments)]
@@ -663,7 +668,7 @@ pub fn expand_action(attr_args: TokenStream, item: ItemFn) -> Result<TokenStream
         quote! {
             #(#cfg_attrs)*
             #[automatically_derived]
-            impl ::nyrui_cli::CliAction for #action_ident {
+            impl #cli_crate::CliAction for #action_ident {
                 const COMMAND_PATH: &'static [&'static str] = &[#(#segments),*];
                 const ABOUT: &'static str = #cli_about;
                 const ALIASES: &'static [&'static str] = &[#(#aliases),*];

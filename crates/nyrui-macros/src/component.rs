@@ -349,6 +349,7 @@ pub fn expand_component(attr_args: TokenStream, item: ItemFn) -> Result<TokenStr
         quote!(#props_ident)
     };
 
+    let core = crate::crate_path::nyrui_core();
     let expanded = quote! {
         #comp_struct_def
 
@@ -378,7 +379,7 @@ pub fn expand_component(attr_args: TokenStream, item: ItemFn) -> Result<TokenStr
         }
 
         #[automatically_derived]
-        impl #comp_impl_generics ::nyrui_core::component::Component
+        impl #comp_impl_generics #core::component::Component
             for #comp_ident #comp_ty_generics
             #comp_where_clause
         {
@@ -388,7 +389,7 @@ pub fn expand_component(attr_args: TokenStream, item: ItemFn) -> Result<TokenStr
             #[inline]
             fn create(
                 _props: &Self::Props,
-                _ctx: &mut ::nyrui_core::component::ComponentContext<Self>,
+                _ctx: &mut #core::component::ComponentContext<Self>,
             ) -> Self {
                 #comp_construct_expr
             }
@@ -396,8 +397,8 @@ pub fn expand_component(attr_args: TokenStream, item: ItemFn) -> Result<TokenStr
             fn render(
                 &self,
                 __nyrui_props: &Self::Props,
-                __nyrui_ctx: &::nyrui_core::component::RenderContext<Self>,
-            ) -> ::nyrui_core::node::UiNode {
+                __nyrui_ctx: &#core::component::RenderContext<Self>,
+            ) -> #core::node::UiNode {
                 let _ = __nyrui_props;
                 #bind_ctx
                 #(#unpack_props)*
