@@ -35,6 +35,8 @@ pub struct VirtualListProps<T: 'static> {
     pub selected: Option<usize>,
     /// Placeholder text rendered when `items` is empty.
     pub empty_placeholder: SharedStr,
+    /// Whether `Down`/`Up` (`j`/`k`) navigation wraps cyclically between the last and first items.
+    pub wrap_around: bool,
     /// Whether the list is disabled.
     pub disabled: bool,
     /// Callback fired when the selected row index changes.
@@ -63,6 +65,7 @@ impl<T: 'static> Props for VirtualListProps<T> {
             && self.initial_viewport_rows == other.initial_viewport_rows
             && self.selected == other.selected
             && self.empty_placeholder == other.empty_placeholder
+            && self.wrap_around == other.wrap_around
             && self.disabled == other.disabled
     }
 }
@@ -90,6 +93,7 @@ pub struct VirtualListComponent<T: 'static> {
     viewport_height: usize,
     has_resized: bool,
     focused: bool,
+    wrap_around: bool,
     disabled: bool,
     on_select: Option<Callback<usize>>,
     on_activate: Option<Callback<usize>>,
@@ -219,6 +223,7 @@ impl<T: 'static> Component for VirtualListComponent<T> {
                 * usize::from(props.row_height.max(1)),
             has_resized: false,
             focused: false,
+            wrap_around: props.wrap_around,
             disabled: props.disabled,
             on_select: props.on_select.clone(),
             on_activate: props.on_activate.clone(),
@@ -236,6 +241,7 @@ impl<T: 'static> Component for VirtualListComponent<T> {
         self.item_count = props.items.len();
         self.row_height = props.row_height.max(1);
         self.overscan = props.overscan;
+        self.wrap_around = props.wrap_around;
         self.disabled = props.disabled;
         self.on_select = props.on_select.clone();
         self.on_activate = props.on_activate.clone();
@@ -329,13 +335,24 @@ impl<T: 'static> Component for VirtualListComponent<T> {
                 let page = self.effective_page_size();
                 match key.code {
                     KeyCode::Down | KeyCode::Char('j') => {
-                        if self.set_selected(self.selected.saturating_add(1)) {
+                        let next = if self.wrap_around && self.item_count > 0 {
+                            (self.selected + 1) % self.item_count
+                        } else {
+                            self.selected.saturating_add(1)
+                        };
+                        if self.set_selected(next) {
                             ctx.invalidate();
                         }
                         EventPropagation::Stop
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
-                        if self.set_selected(self.selected.saturating_sub(1)) {
+                        let next = if self.wrap_around && self.item_count > 0 && self.selected == 0
+                        {
+                            self.item_count - 1
+                        } else {
+                            self.selected.saturating_sub(1)
+                        };
+                        if self.set_selected(next) {
                             ctx.invalidate();
                         }
                         EventPropagation::Stop
@@ -515,6 +532,7 @@ impl<T: 'static> VirtualList<T> {
                 initial_viewport_rows: None,
                 selected: None,
                 empty_placeholder: SharedStr::Static(""),
+                wrap_around: false,
                 disabled: false,
                 on_select: None,
                 on_activate: None,
@@ -561,6 +579,14 @@ impl<T: 'static> VirtualList<T> {
     #[must_use]
     pub fn empty_placeholder(mut self, text: impl Into<SharedStr>) -> Self {
         self.props.empty_placeholder = text.into();
+        self
+    }
+
+    /// Enables or disables cyclic wrap-around navigation (`last -> first` and `first -> last`).
+    #[inline]
+    #[must_use]
+    pub const fn wrap_around(mut self, wrap: bool) -> Self {
+        self.props.wrap_around = wrap;
         self
     }
 

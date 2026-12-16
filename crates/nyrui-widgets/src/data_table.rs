@@ -152,6 +152,8 @@ pub struct DataTableProps<T: 'static> {
     pub sort: Option<SortState>,
     /// Initial selected visual row index.
     pub selected: Option<usize>,
+    /// Whether `Down`/`Up` (`j`/`k`) navigation wraps cyclically between the last and first rows.
+    pub wrap_around: bool,
     /// Whether the table is disabled.
     pub disabled: bool,
     /// Callback invoked with the original item index when selection changes.
@@ -182,6 +184,7 @@ impl<T: 'static> Props for DataTableProps<T> {
             && self.row_height == other.row_height
             && self.sort == other.sort
             && self.selected == other.selected
+            && self.wrap_around == other.wrap_around
             && self.disabled == other.disabled
     }
 }
@@ -210,6 +213,7 @@ pub struct DataTableComponent<T: 'static> {
     viewport_height: usize,
     has_resized: bool,
     focused: bool,
+    wrap_around: bool,
     disabled: bool,
     on_select: Option<Callback<usize>>,
     on_activate: Option<Callback<usize>>,
@@ -419,6 +423,7 @@ impl<T: 'static> Component for DataTableComponent<T> {
             viewport_height: 0,
             has_resized: false,
             focused: false,
+            wrap_around: props.wrap_around,
             disabled: props.disabled,
             on_select: props.on_select.clone(),
             on_activate: props.on_activate.clone(),
@@ -439,6 +444,7 @@ impl<T: 'static> Component for DataTableComponent<T> {
         self.columns = props.columns.clone();
         self.show_header = props.show_header;
         self.row_height = props.row_height.max(1);
+        self.wrap_around = props.wrap_around;
         self.disabled = props.disabled;
         self.on_select = props.on_select.clone();
         self.on_activate = props.on_activate.clone();
@@ -520,13 +526,25 @@ impl<T: 'static> Component for DataTableComponent<T> {
                 let page = self.visible_data_rows().max(1);
                 match key.code {
                     KeyCode::Down | KeyCode::Char('j') => {
-                        if self.set_selected(self.selected.saturating_add(1)) {
+                        let len = self.sorted_indices.len();
+                        let next = if self.wrap_around && len > 0 {
+                            (self.selected + 1) % len
+                        } else {
+                            self.selected.saturating_add(1)
+                        };
+                        if self.set_selected(next) {
                             ctx.invalidate();
                         }
                         EventPropagation::Stop
                     }
                     KeyCode::Up | KeyCode::Char('k') => {
-                        if self.set_selected(self.selected.saturating_sub(1)) {
+                        let len = self.sorted_indices.len();
+                        let next = if self.wrap_around && len > 0 && self.selected == 0 {
+                            len - 1
+                        } else {
+                            self.selected.saturating_sub(1)
+                        };
+                        if self.set_selected(next) {
                             ctx.invalidate();
                         }
                         EventPropagation::Stop
@@ -832,6 +850,7 @@ impl<T: 'static> DataTable<T> {
                 row_height: 1,
                 sort: None,
                 selected: None,
+                wrap_around: false,
                 disabled: false,
                 on_select: None,
                 on_activate: None,
@@ -893,6 +912,14 @@ impl<T: 'static> DataTable<T> {
     #[must_use]
     pub const fn selected(mut self, index: usize) -> Self {
         self.props.selected = Some(index);
+        self
+    }
+
+    /// Enables or disables cyclic wrap-around navigation (`last -> first` and `first -> last`).
+    #[inline]
+    #[must_use]
+    pub const fn wrap_around(mut self, wrap: bool) -> Self {
+        self.props.wrap_around = wrap;
         self
     }
 

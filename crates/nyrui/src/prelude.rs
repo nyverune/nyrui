@@ -71,8 +71,9 @@ pub use nyrui_macros::{Props, Validate, action, component, ui};
 #[cfg(feature = "tui")]
 pub use nyrui_widgets::{
     Checkbox, CommandEntry, CommandPalette, CommandRegistry, DEFAULT_PALETTE_SHORTCUT, DataTable,
-    FieldBinding, KeyHint, RadioGroup, Select, SelectOption, SortDirection, SortState, StatusBar,
-    TabItem, TableColumn, Tabs, TextArea, TextInput, TreeNode, TreeView, VirtualList,
+    Divider, FieldBinding, KeyHint, Panel, PanelVariant, RadioGroup, Select, SelectOption,
+    SortDirection, SortState, StatusBar, TabItem, TableColumn, Tabs, TextArea, TextInput, TreeNode,
+    TreeView, VirtualList,
 };
 
 // Headless CLI adapter & dual-interface Application router (behind `feature = "cli"`)

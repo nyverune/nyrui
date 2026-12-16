@@ -12,7 +12,7 @@ use nyrui_core::props::{Props, SharedStr};
 use nyrui_core::theme::Theme;
 
 use ratatui::Frame;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
@@ -153,6 +153,10 @@ pub struct StatusBarProps {
     pub right: SharedStr,
     /// Active contextual keybinding hints rendered in the center/main band.
     pub hints: Vec<KeyHint>,
+    /// Whether to center the keybinding hints horizontally across the bar (default `false`).
+    pub centered: bool,
+    /// Whether to leave background transparent instead of filling `bg_surface` (useful inside a [`Panel`](crate::Panel)).
+    pub transparent: bool,
 }
 
 impl Props for StatusBarProps {
@@ -191,13 +195,17 @@ impl Component for StatusBarComponent {
         let buf = frame.buffer_mut();
         let width = usize::from(area.width);
 
-        let bar_style = theme.components.surface;
-        let key_style = theme
-            .components
-            .surface
+        let bar_bg = if props.transparent {
+            theme.palette.bg_primary
+        } else {
+            theme.palette.bg_surface
+        };
+        let bar_style = Style::default().fg(theme.palette.fg_primary).bg(bar_bg);
+        let key_style = Style::default()
             .fg(theme.palette.accent)
+            .bg(bar_bg)
             .add_modifier(Modifier::BOLD);
-        let label_style = theme.components.muted.bg(theme.palette.bg_surface);
+        let label_style = Style::default().fg(theme.palette.fg_muted).bg(bar_bg);
 
         for x in area.x..area.x.saturating_add(area.width) {
             if let Some(cell) = buf.cell_mut((x, area.y)) {
@@ -227,15 +235,31 @@ impl Component for StatusBarComponent {
             }
         }
 
+        if props.centered && props.left.is_empty() {
+            let total_hints_w: usize = props
+                .hints
+                .iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    (if i > 0 { 3 } else { 0 })
+                        + str_display_width(h.chord.as_str())
+                        + 1
+                        + str_display_width(h.label.as_str())
+                })
+                .sum();
+            col = left_budget.saturating_sub(total_hints_w) / 2;
+        }
+
+        let hint_gap = if props.centered { 3 } else { 2 };
         for (idx, hint) in props.hints.iter().enumerate() {
             if col >= left_budget {
                 break;
             }
             if idx > 0 {
-                if col + 2 >= left_budget {
+                if col + hint_gap >= left_budget {
                     break;
                 }
-                col += 2;
+                col += hint_gap;
             }
             let key_w = str_display_width(hint.chord.as_str());
             let lbl_w = str_display_width(hint.label.as_str());
@@ -357,6 +381,22 @@ impl StatusBar {
         self.props
             .hints
             .extend(hints_from_keymap(keymap, ctx, label_fn));
+        self
+    }
+
+    /// Centers the keybinding hints horizontally when `left` and `right` are empty.
+    #[inline]
+    #[must_use]
+    pub const fn centered(mut self, centered: bool) -> Self {
+        self.props.centered = centered;
+        self
+    }
+
+    /// Uses `theme.palette.bg_primary` instead of `bg_surface` (ideal inside a framed [`Panel`](crate::Panel)).
+    #[inline]
+    #[must_use]
+    pub const fn transparent(mut self, transparent: bool) -> Self {
+        self.props.transparent = transparent;
         self
     }
 
