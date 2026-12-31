@@ -546,14 +546,23 @@ fn text_input_and_text_area_support_ctrl_c_x_v_clipboard_shortcuts() {
     runtime.focus_node(area_root).expect("focus text area");
 
     mem.set_text("line1\nline2").expect("seed clipboard");
-    runtime.handle_event(area_root, &key_mod(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    runtime.handle_event(
+        area_root,
+        &key_mod(KeyCode::Char('v'), KeyModifiers::CONTROL),
+    );
     assert_eq!(area_field.value(), "line1\nline2");
 
     mem.set_text("").expect("clear clipboard");
-    runtime.handle_event(area_root, &key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    runtime.handle_event(
+        area_root,
+        &key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    );
     assert_eq!(mem.snapshot(), "line1\nline2");
 
-    runtime.handle_event(area_root, &key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    runtime.handle_event(
+        area_root,
+        &key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL),
+    );
     assert_eq!(mem.snapshot(), "line1\nline2");
     assert_eq!(area_field.value(), "");
 }

@@ -375,9 +375,8 @@ impl Component for TextAreaComponent {
                     KeyCode::Char('c') | KeyCode::Char('C') if ctrl && !alt => {
                         let to_copy = {
                             let buf = self.buffer.borrow();
-                            buf.selected_text().or_else(|| {
-                                (!buf.is_empty()).then(|| buf.text())
-                            })
+                            buf.selected_text()
+                                .or_else(|| (!buf.is_empty()).then(|| buf.text()))
                         };
                         if let Some(text) = to_copy {
                             if let Some(cb) = ctx

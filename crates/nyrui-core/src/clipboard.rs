@@ -5,7 +5,8 @@
 //! [`OsClipboard`] so `Ctrl+C`, `Ctrl+X`, and `Ctrl+V` work out of the box across Wayland,
 //! X11, macOS, and Windows terminals.
 //!
-//! For deterministic headless tests, register [`Clipboard::memory()`] on [`AppContext`].
+//! For deterministic headless tests, register [`Clipboard::memory()`] on
+//! [`AppContext`](crate::action::AppContext).
 
 use std::fmt;
 use std::io::Write;
@@ -164,7 +165,11 @@ fn run_read_cmd(program: &str, args: &[&str]) -> Result<String, String> {
         .map_err(|err| format!("{program}: {err}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{program} exited {}: {}", output.status, stderr.trim()));
+        return Err(format!(
+            "{program} exited {}: {}",
+            output.status,
+            stderr.trim()
+        ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -189,7 +194,11 @@ fn run_write_cmd(program: &str, args: &[&str], text: &str) -> Result<(), String>
         .map_err(|err| format!("{program} wait failed: {err}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{program} exited {}: {}", output.status, stderr.trim()));
+        return Err(format!(
+            "{program} exited {}: {}",
+            output.status,
+            stderr.trim()
+        ));
     }
     Ok(())
 }
@@ -238,8 +247,7 @@ fn os_get_text() -> Result<String, String> {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn os_set_text(text: &str) -> Result<(), String> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && run_write_cmd("wl-copy", &[], text).is_ok()
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && run_write_cmd("wl-copy", &[], text).is_ok()
     {
         return Ok(());
     }

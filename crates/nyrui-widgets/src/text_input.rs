@@ -376,9 +376,9 @@ impl Component for TextInputComponent {
                         if !self.password {
                             let to_copy = {
                                 let buf = self.buffer.borrow();
-                                buf.selected_text()
-                                    .map(str::to_string)
-                                    .or_else(|| (!buf.text().is_empty()).then(|| buf.text().to_string()))
+                                buf.selected_text().map(str::to_string).or_else(|| {
+                                    (!buf.text().is_empty()).then(|| buf.text().to_string())
+                                })
                             };
                             if let Some(text) = to_copy {
                                 if let Some(cb) = ctx
