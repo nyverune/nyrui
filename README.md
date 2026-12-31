@@ -41,7 +41,7 @@ Add the single public `nyrui` facade crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-nyrui = "0.2"
+nyrui = "0.3"
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -50,9 +50,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 | Configuration | Cargo Dependency | Included |
 | :--- | :--- | :--- |
-| **Full (Default)** | `nyrui = "0.2"` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `nyrui-cli`, `ratatui`, `crossterm`, `clap` |
-| **TUI Only** | `nyrui = { version = "0.2", default-features = false, features = ["tui"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `ratatui`, `crossterm` |
-| **CLI Only** | `nyrui = { version = "0.2", default-features = false, features = ["cli"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-cli`, `clap` |
+| **Full (Default)** | `nyrui = "0.3"` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `nyrui-cli`, `ratatui`, `crossterm`, `clap` |
+| **TUI Only** | `nyrui = { version = "0.3", default-features = false, features = ["tui"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-widgets`, `ratatui`, `crossterm` |
+| **CLI Only** | `nyrui = { version = "0.3", default-features = false, features = ["cli"] }` | `nyrui-core`, `nyrui-macros`, `nyrui-cli`, `clap` |
 
 ### Minimal Dual-Interface Example
 

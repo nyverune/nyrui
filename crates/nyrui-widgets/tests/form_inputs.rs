@@ -489,3 +489,71 @@ fn select_dropdown_keyboard_mouse_escape_and_field_state() {
     assert!(field.is_touched());
     assert!(!field.has_errors());
 }
+
+#[test]
+fn text_input_and_text_area_support_ctrl_c_x_v_clipboard_shortcuts() {
+    use nyrui_core::action::AppContext;
+    use nyrui_core::clipboard::{Clipboard, ClipboardProvider, MemoryClipboard};
+    use std::sync::Arc;
+
+    let mem = MemoryClipboard::with_text("git@ejemplo:nyverune/nyscope.git");
+    let app_ctx = Arc::new(AppContext::new().with_service(Clipboard::new(mem.clone())));
+    let mut runtime = Runtime::new().with_app_context(app_ctx.clone());
+
+    let field = FieldBinding::new(FieldState::new(String::new()));
+    let root = runtime.mount_root(TextInput::new().field(field.clone()).into_descriptor());
+    runtime.flush();
+    runtime.focus_node(root).expect("focus text input");
+
+    // Ctrl+V pastes from clipboard into TextInput
+    let res = runtime.handle_event(root, &key_mod(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    assert!(res.is_stopped());
+    assert_eq!(field.value(), "git@ejemplo:nyverune/nyscope.git");
+
+    // Ctrl+C copies full field when nothing is selected
+    mem.set_text("").expect("clear clipboard");
+    runtime.handle_event(root, &key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "git@ejemplo:nyverune/nyscope.git");
+
+    // Select last word (`git`) with Shift+Left*3 and Ctrl+X cuts only selection
+    for _ in 0..3 {
+        runtime.handle_event(root, &key_mod(KeyCode::Left, KeyModifiers::SHIFT));
+    }
+    runtime.handle_event(root, &key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "git");
+    assert_eq!(field.value(), "git@ejemplo:nyverune/nyscope.");
+
+    // Password TextInput must never leak value on Ctrl+C or Ctrl+X
+    let secret = FieldBinding::new(FieldState::new(String::from("super-secret")));
+    let pw_root = runtime.mount_root(
+        TextInput::new()
+            .password(true)
+            .field(secret.clone())
+            .into_descriptor(),
+    );
+    runtime.flush();
+    runtime.focus_node(pw_root).expect("focus password input");
+    runtime.handle_event(pw_root, &key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "git");
+    runtime.handle_event(pw_root, &key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "git");
+    assert_eq!(secret.value(), "super-secret");
+
+    // Multi-line TextArea supports Ctrl+V, Ctrl+C, Ctrl+X
+    let area_field = FieldBinding::new(FieldState::new(String::new()));
+    let area_root = runtime.mount_root(TextArea::new().field(area_field.clone()).into_descriptor());
+    runtime.flush();
+    runtime.focus_node(area_root).expect("focus text area");
+
+    mem.set_text("line1\nline2").expect("seed clipboard");
+    runtime.handle_event(area_root, &key_mod(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    assert_eq!(area_field.value(), "line1\nline2");
+
+    mem.set_text("").expect("clear clipboard");
+    runtime.handle_event(area_root, &key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "line1\nline2");
+
+    runtime.handle_event(area_root, &key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(mem.snapshot(), "line1\nline2");
+    assert_eq!(area_field.value(), "");
+}

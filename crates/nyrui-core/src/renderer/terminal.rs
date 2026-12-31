@@ -8,6 +8,7 @@
 //! - Automatically restores terminal state on [`Drop`] or explicit [`TerminalGuard::restore`].
 
 use crossterm::cursor::{Hide, Show};
+use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 static ACTIVE_RAW_MODE_GUARDS: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_ALT_SCREEN_GUARDS: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_HIDDEN_CURSOR_GUARDS: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_BRACKETED_PASTE_GUARDS: AtomicUsize = AtomicUsize::new(0);
 
 static PANIC_HOOK_ONCE: Once = Once::new();
 static PANIC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -38,6 +40,8 @@ pub struct TerminalGuardConfig {
     pub alternate_screen: bool,
     /// Hide the cursor on entry and show it again on restore/drop/panic.
     pub hide_cursor: bool,
+    /// Enable terminal bracketed paste (`\x1b[?2004h`) on entry and disable on restore/drop/panic.
+    pub bracketed_paste: bool,
     /// Register the process-global panic hook to restore stdout/raw mode on panic.
     pub install_panic_hook: bool,
     /// Ratatui [`Viewport`] mode for the underlying [`Terminal`] (defaults to [`Viewport::Fullscreen`]).
@@ -61,6 +65,7 @@ impl TerminalGuardConfig {
             raw_mode: true,
             alternate_screen: true,
             hide_cursor: true,
+            bracketed_paste: true,
             install_panic_hook: true,
             viewport: Viewport::Fullscreen,
         }
@@ -87,6 +92,14 @@ impl TerminalGuardConfig {
     #[must_use]
     pub const fn hide_cursor(mut self, enabled: bool) -> Self {
         self.hide_cursor = enabled;
+        self
+    }
+
+    /// Configures whether terminal bracketed paste mode should be enabled and restored.
+    #[inline]
+    #[must_use]
+    pub const fn bracketed_paste(mut self, enabled: bool) -> Self {
+        self.bracketed_paste = enabled;
         self
     }
 
@@ -137,11 +150,12 @@ pub fn is_panic_hook_installed() -> bool {
 fn restore_active_stdout_on_panic() {
     let restore_cursor = ACTIVE_HIDDEN_CURSOR_GUARDS.load(Ordering::SeqCst) > 0;
     let restore_alt = ACTIVE_ALT_SCREEN_GUARDS.load(Ordering::SeqCst) > 0;
+    let restore_paste = ACTIVE_BRACKETED_PASTE_GUARDS.load(Ordering::SeqCst) > 0;
     let restore_raw = ACTIVE_RAW_MODE_GUARDS.load(Ordering::SeqCst) > 0;
 
-    if restore_cursor || restore_alt {
+    if restore_cursor || restore_alt || restore_paste {
         let mut stdout = io::stdout();
-        let _ = restore_writer_modes(&mut stdout, restore_alt, restore_cursor);
+        let _ = restore_writer_modes(&mut stdout, restore_alt, restore_cursor, restore_paste);
     }
 
     if restore_raw {
@@ -212,6 +226,7 @@ impl<W: Write> TerminalGuard<W> {
 
         let mut raw_enabled = false;
         let mut alt_entered = false;
+        let mut cursor_hidden = false;
 
         if config.raw_mode {
             enable_raw_mode()?;
@@ -220,7 +235,13 @@ impl<W: Write> TerminalGuard<W> {
 
         if config.alternate_screen {
             if let Err(err) = execute!(terminal.backend_mut(), EnterAlternateScreen) {
-                rollback_setup(terminal.backend_mut(), raw_enabled, alt_entered, false);
+                rollback_setup(
+                    terminal.backend_mut(),
+                    raw_enabled,
+                    alt_entered,
+                    cursor_hidden,
+                    false,
+                );
                 return Err(err);
             }
             alt_entered = true;
@@ -228,7 +249,27 @@ impl<W: Write> TerminalGuard<W> {
 
         if config.hide_cursor {
             if let Err(err) = execute!(terminal.backend_mut(), Hide) {
-                rollback_setup(terminal.backend_mut(), raw_enabled, alt_entered, false);
+                rollback_setup(
+                    terminal.backend_mut(),
+                    raw_enabled,
+                    alt_entered,
+                    cursor_hidden,
+                    false,
+                );
+                return Err(err);
+            }
+            cursor_hidden = true;
+        }
+
+        if config.bracketed_paste {
+            if let Err(err) = execute!(terminal.backend_mut(), EnableBracketedPaste) {
+                rollback_setup(
+                    terminal.backend_mut(),
+                    raw_enabled,
+                    alt_entered,
+                    cursor_hidden,
+                    false,
+                );
                 return Err(err);
             }
         }
@@ -307,6 +348,7 @@ impl<W: Write> TerminalGuard<W> {
             self.terminal.backend_mut(),
             self.config.alternate_screen,
             self.config.hide_cursor,
+            self.config.bracketed_paste,
         ) {
             first_err = Some(err);
         }
@@ -364,12 +406,21 @@ fn restore_writer_modes<W: Write>(
     writer: &mut W,
     leave_alternate_screen: bool,
     show_cursor: bool,
+    disable_bracketed_paste: bool,
 ) -> io::Result<()> {
     let mut first_err: Option<io::Error> = None;
 
+    if disable_bracketed_paste {
+        if let Err(err) = execute!(writer, DisableBracketedPaste) {
+            first_err = Some(err);
+        }
+    }
+
     if show_cursor {
         if let Err(err) = execute!(writer, Show) {
-            first_err = Some(err);
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
         }
     }
 
@@ -399,8 +450,9 @@ fn rollback_setup<W: Write>(
     raw_enabled: bool,
     alt_entered: bool,
     cursor_hidden: bool,
+    paste_enabled: bool,
 ) {
-    let _ = restore_writer_modes(writer, alt_entered, cursor_hidden);
+    let _ = restore_writer_modes(writer, alt_entered, cursor_hidden, paste_enabled);
     if raw_enabled {
         let _ = disable_raw_mode();
     }
@@ -416,6 +468,9 @@ fn register_panic_counters(config: &TerminalGuardConfig) {
     if config.hide_cursor {
         ACTIVE_HIDDEN_CURSOR_GUARDS.fetch_add(1, Ordering::SeqCst);
     }
+    if config.bracketed_paste {
+        ACTIVE_BRACKETED_PASTE_GUARDS.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 fn unregister_panic_counters(config: &TerminalGuardConfig) {
@@ -427,6 +482,9 @@ fn unregister_panic_counters(config: &TerminalGuardConfig) {
     }
     if config.hide_cursor {
         saturating_dec(&ACTIVE_HIDDEN_CURSOR_GUARDS);
+    }
+    if config.bracketed_paste {
+        saturating_dec(&ACTIVE_BRACKETED_PASTE_GUARDS);
     }
 }
 
@@ -496,7 +554,7 @@ mod tests {
             assert_eq!(guard.config(), &config);
 
             let entered = sink.snapshot();
-            // EnterAlternateScreen (\x1b[?1049h) and Hide cursor (\x1b[?25l)
+            // EnterAlternateScreen (\x1b[?1049h), Hide cursor (\x1b[?25l), and EnableBracketedPaste (\x1b[?2004h)
             assert!(
                 entered.contains("\x1b[?1049h"),
                 "missing EnterAlternateScreen: {entered:?}"
@@ -505,10 +563,18 @@ mod tests {
                 entered.contains("\x1b[?25l"),
                 "missing Hide cursor: {entered:?}"
             );
+            assert!(
+                entered.contains("\x1b[?2004h"),
+                "missing EnableBracketedPaste: {entered:?}"
+            );
         }
 
         let after_drop = sink.snapshot();
-        // Show cursor (\x1b[?25h) and LeaveAlternateScreen (\x1b[?1049l)
+        // DisableBracketedPaste (\x1b[?2004l), Show cursor (\x1b[?25h), and LeaveAlternateScreen (\x1b[?1049l)
+        assert!(
+            after_drop.contains("\x1b[?2004l"),
+            "missing DisableBracketedPaste: {after_drop:?}"
+        );
         assert!(
             after_drop.contains("\x1b[?25h"),
             "missing Show cursor: {after_drop:?}"
@@ -530,6 +596,7 @@ mod tests {
         let output = sink.snapshot();
         assert_eq!(output.matches("\x1b[?1049l").count(), 1);
         assert_eq!(output.matches("\x1b[?25h").count(), 1);
+        assert_eq!(output.matches("\x1b[?2004l").count(), 1);
     }
 
     #[test]
@@ -548,6 +615,8 @@ mod tests {
         let output = sink.snapshot();
         assert!(output.contains("\x1b[?1049h"));
         assert!(output.contains("\x1b[?25l"));
+        assert!(output.contains("\x1b[?2004h"));
+        assert!(output.contains("\x1b[?2004l"));
         assert!(output.contains("\x1b[?25h"));
         assert!(output.contains("\x1b[?1049l"));
     }

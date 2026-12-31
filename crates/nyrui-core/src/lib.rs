@@ -84,6 +84,7 @@
 
 pub mod action;
 pub mod callback;
+pub mod clipboard;
 pub mod component;
 pub mod events;
 pub mod focus;
@@ -104,6 +105,7 @@ pub use action::{
     ValidationErrors,
 };
 pub use callback::Callback;
+pub use clipboard::{Clipboard, ClipboardProvider, MemoryClipboard, OsClipboard};
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
 pub use events::{
     ChordParseError, DispatchResult, EventContext, EventDispatcher, EventListener, EventPhase,

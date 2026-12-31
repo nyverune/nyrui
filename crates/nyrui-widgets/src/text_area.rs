@@ -6,6 +6,7 @@ use crate::binding::FieldBinding;
 use crate::editor::{Cursor2D, MultiLineBuffer, grapheme_width};
 
 use nyrui_core::callback::Callback;
+use nyrui_core::clipboard::{Clipboard, ClipboardProvider, OsClipboard};
 use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
 use nyrui_core::events::{
     EventPhase, EventPropagation, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
@@ -369,6 +370,80 @@ impl Component for TextAreaComponent {
                     KeyCode::Char('a') | KeyCode::Char('A') if ctrl && !alt => {
                         self.buffer.borrow_mut().select_all();
                         ctx.invalidate();
+                        EventPropagation::Stop
+                    }
+                    KeyCode::Char('c') | KeyCode::Char('C') if ctrl && !alt => {
+                        let to_copy = {
+                            let buf = self.buffer.borrow();
+                            buf.selected_text().or_else(|| {
+                                (!buf.is_empty()).then(|| buf.text())
+                            })
+                        };
+                        if let Some(text) = to_copy {
+                            if let Some(cb) = ctx
+                                .app_context()
+                                .and_then(|app| app.service::<Clipboard>().cloned())
+                            {
+                                let _ = cb.set_text(&text);
+                            } else {
+                                let _ = OsClipboard.set_text(&text);
+                            }
+                        }
+                        EventPropagation::Stop
+                    }
+                    KeyCode::Char('x') | KeyCode::Char('X') if ctrl && !alt => {
+                        if !self.read_only {
+                            let (to_copy, had_selection) = {
+                                let buf = self.buffer.borrow();
+                                match buf.selected_text() {
+                                    Some(sel) => (Some(sel), true),
+                                    None if !buf.is_empty() => (Some(buf.text()), false),
+                                    None => (None, false),
+                                }
+                            };
+                            if let Some(text) = to_copy {
+                                if let Some(cb) = ctx
+                                    .app_context()
+                                    .and_then(|app| app.service::<Clipboard>().cloned())
+                                {
+                                    let _ = cb.set_text(&text);
+                                } else {
+                                    let _ = OsClipboard.set_text(&text);
+                                }
+                                let changed = {
+                                    let mut buf = self.buffer.borrow_mut();
+                                    if had_selection {
+                                        buf.delete_selection()
+                                    } else {
+                                        buf.set_text("");
+                                        true
+                                    }
+                                };
+                                if changed {
+                                    self.emit_change();
+                                    ctx.invalidate();
+                                }
+                            }
+                        }
+                        EventPropagation::Stop
+                    }
+                    KeyCode::Char('v') | KeyCode::Char('V') if ctrl && !alt => {
+                        if !self.read_only {
+                            let pasted = if let Some(cb) = ctx
+                                .app_context()
+                                .and_then(|app| app.service::<Clipboard>().cloned())
+                            {
+                                cb.get_text().ok()
+                            } else {
+                                OsClipboard.get_text().ok()
+                            };
+                            if let Some(text) = pasted {
+                                if self.buffer.borrow_mut().insert_str(&text) {
+                                    self.emit_change();
+                                    ctx.invalidate();
+                                }
+                            }
+                        }
                         EventPropagation::Stop
                     }
                     KeyCode::Enter => {

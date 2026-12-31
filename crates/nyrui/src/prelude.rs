@@ -11,6 +11,7 @@ pub use nyrui_core::action::{
 
 // Component & callback contracts
 pub use nyrui_core::callback::Callback;
+pub use nyrui_core::clipboard::{Clipboard, ClipboardProvider, MemoryClipboard, OsClipboard};
 pub use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
 
 // Events & contextual keymaps

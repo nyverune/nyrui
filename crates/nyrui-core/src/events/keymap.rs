@@ -173,6 +173,16 @@ impl KeyChord {
     pub const fn has_modifiers(&self) -> bool {
         !self.modifiers.is_empty()
     }
+
+    /// Returns `true` if this chord is a standard clipboard editing shortcut
+    /// (`Ctrl+C`, `Ctrl+X`, or `Ctrl+V` without `Alt`).
+    #[inline]
+    #[must_use]
+    pub const fn is_clipboard_chord(&self) -> bool {
+        self.modifiers.contains(KeyModifiers::CONTROL)
+            && !self.modifiers.contains(KeyModifiers::ALT)
+            && matches!(self.code, KeyCode::Char('c' | 'x' | 'v'))
+    }
 }
 
 impl FromStr for KeyChord {
