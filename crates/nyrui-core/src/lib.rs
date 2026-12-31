@@ -86,6 +86,7 @@ pub mod action;
 pub mod callback;
 pub mod clipboard;
 pub mod component;
+pub mod config;
 pub mod events;
 pub mod focus;
 pub mod forms;
@@ -107,6 +108,9 @@ pub use action::{
 pub use callback::Callback;
 pub use clipboard::{Clipboard, ClipboardProvider, MemoryClipboard, OsClipboard};
 pub use component::{Component, ComponentContext, RenderContext, ShouldRender};
+pub use config::{
+    ConfigError, ConfigLayerKind, ConfigLoader, ConfigSource, LoadedConfig, merge_toml_values,
+};
 pub use events::{
     ChordParseError, DispatchResult, EventContext, EventDispatcher, EventListener, EventPhase,
     EventPropagation, KeyChord, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,

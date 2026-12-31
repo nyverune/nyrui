@@ -13,6 +13,9 @@ pub use nyrui_core::action::{
 pub use nyrui_core::callback::Callback;
 pub use nyrui_core::clipboard::{Clipboard, ClipboardProvider, MemoryClipboard, OsClipboard};
 pub use nyrui_core::component::{Component, ComponentContext, RenderContext, ShouldRender};
+pub use nyrui_core::config::{
+    ConfigError, ConfigLayerKind, ConfigLoader, ConfigSource, LoadedConfig, merge_toml_values,
+};
 
 // Events & contextual keymaps
 pub use nyrui_core::events::{
