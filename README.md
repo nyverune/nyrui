@@ -102,23 +102,21 @@ async fn main() -> ExitCode {
 
 ---
 
-## Flagship Reference App: [`nyverune/nysh`](https://github.com/nyverune/nysh)
+## Production Apps Built with Nyrui
 
-[**Nysh**](https://github.com/nyverune/nysh) is the standalone end-to-end SSH identity manager built on `nyrui`, exercising every subsystem (`Router`, `DataTable`, `FormState` validation, focus-trapping `OverlayManager` modals, `CommandPalette` via `Ctrl+P`, runtime Nyverune/Light `Theme` switching, and headless CLI actions):
+- [**`nyverune/nysh`**](https://github.com/nyverune/nysh) ([crate](https://crates.io/crates/nysh)) — Flagship dual-interface SSH identity & Git repository manager exercising `Router`, `DataTable`, `FormState` validation, focus-trapping `OverlayManager` modals, `CommandPalette` (`Ctrl+P`), runtime Nyverune/Light `Theme` switching, and headless CLI actions.
+- [**`nyverune/nyscope`**](https://github.com/nyverune/nyscope) ([crate](https://crates.io/crates/nyscope)) — Dual-interface source code size & hotspot analyzer combining layered TOML configuration (`ConfigLoader`), interactive inspector views, CI gates, and token-efficient `--ai` digests.
 
 ```bash
-git clone https://github.com/nyverune/nysh.git
-cd nysh/nysh
+# Try Nysh (headless CLI or interactive TUI)
+cargo install nysh
+nysh list --format table
+nysh
 
-# Headless CLI mode (never enters raw mode or allocates the TUI arena)
-cargo run -- list --format table
-cargo run -- list --host github --format json
-cargo run -- create --alias github-work --host-name github.com --email dev@company.com
-cargo run -- test github-work
-cargo run -- --help
-
-# Interactive TUI mode
-cargo run
+# Try NyScope (headless CLI or interactive TUI)
+cargo install nyscope
+nyscope check
+nyscope
 ```
 
 ---
@@ -219,6 +217,21 @@ Nyrui follows the official [Nyverune Brand Guidelines](https://github.com/nyveru
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for branch conventions, Conventional Commits rules, and engineering standards (`#![forbid(unsafe_code)]`, zero `.unwrap()` in runtime paths, headless `TestBackend` verification).
+
+---
+
+## Nyverune Ecosystem
+
+| Repository | Role |
+| :--- | :--- |
+| [**`nyverune/brand`**](https://github.com/nyverune/brand) | Official visual identity, 14 TrueColor/ANSI tokens & UI guidelines |
+| [**`nyverune/nysh`**](https://github.com/nyverune/nysh) | SSH identity & Git repository manager built with Nyrui |
+| [**`nyverune/nyscope`**](https://github.com/nyverune/nyscope) | Lightweight source code size & hotspot analyzer built with Nyrui |
+| [**`nyverune/nyvim`**](https://github.com/nyverune/nyvim) | AI-native Neovim distribution integrating `agy`, `nyscope`, `nysh`, and LazyGit |
+| [**`nyverune/dotfiles`**](https://github.com/nyverune/dotfiles) | Arch Linux + Hyprland + Quickshell Wayland desktop environment |
+| [**`nyverune/nyverune-corne`**](https://github.com/nyverune/nyverune-corne) | Custom 42-key Corne (crkbd) QMK firmware, combos, OLED & SVG diagrams |
+
+---
 
 ## License
 
